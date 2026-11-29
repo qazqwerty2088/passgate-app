@@ -1,24 +1,23 @@
-import { interviewerVoice } from '@/lib/interview.functions';
+import { interviewerVoice } from "@/lib/interview.functions";
 /**
- * Web Speech API helpers — Text-to-Speech (면접관 목소리) and
- * Speech-to-Text (사용자 답변 인식). Browser-only, no server.
+ * Speech synthesis (Gemini TTS with immediate browser SpeechSynthesis fallback when no API key)
+ * and Speech Recognition (browser Web Speech API).
  */
 
 export function pickKoreanVoice(): SpeechSynthesisVoice | null {
-  if (typeof window === 'undefined' || !window.speechSynthesis) return null;
+  if (typeof window === "undefined" || !window.speechSynthesis) return null;
   const voices = window.speechSynthesis.getVoices();
-  const ko = voices.filter((v) => v.lang?.toLowerCase().startsWith('ko'));
+  const ko = voices.filter((v) => v.lang?.toLowerCase().startsWith("ko"));
   if (ko.length === 0) return null;
-  // Prefer a recognizable female/male Korean voice if available.
   const preferred =
-    ko.find((v) => /female|여|woman/i.test(v.name)) ||
-    ko.find((v) => v.name.toLowerCase().includes('google')) ||
+    ko.find((v) => /female|여|woman|yuna|sora/i.test(v.name)) ||
+    ko.find((v) => v.name.toLowerCase().includes("google")) ||
     ko[0];
   return preferred ?? null;
 }
 
 export function ttsSupported(): boolean {
-  return typeof window !== 'undefined' && 'speechSynthesis' in window;
+  return typeof window !== "undefined" && "speechSynthesis" in window;
 }
 
 export type SpeakOpts = {
@@ -32,6 +31,8 @@ export type SpeakOpts = {
 
 let cachedVoice: SpeechSynthesisVoice | null = null;
 let warmed = false;
+let serverVoiceUnavailable = false;
+let browserUtteranceTimer: number | null = null;
 
 export function warmVoices() {
   if (warmed || !ttsSupported()) return;
@@ -45,20 +46,27 @@ export function warmVoices() {
   }
 }
 
-
 const voiceCache = new Map<string, Promise<string | null>>();
 let currentAudio: HTMLAudioElement | null = null;
 
-/** Fetch natural interviewer audio (cached). Resolves to an object URL or null. */
+/** Fetch Gemini TTS audio (cached). Immediately returns null if server has no API key. */
 export function preloadVoice(text: string): Promise<string | null> {
+  if (serverVoiceUnavailable) return Promise.resolve(null);
   const key = text.trim();
+  if (!key) return Promise.resolve(null);
   let p = voiceCache.get(key);
   if (!p) {
     p = interviewerVoice({ data: { text: key.slice(0, 500) } })
       .then((r) => {
+        if (r.error === "unavailable") {
+          serverVoiceUnavailable = true;
+          return null;
+        }
         if (!r.audio) return null;
         const bytes = Uint8Array.from(atob(r.audio), (c) => c.charCodeAt(0));
-        return URL.createObjectURL(new Blob([bytes], { type: r.mime }));
+        return URL.createObjectURL(
+          new Blob([bytes], { type: r.mime || "audio/wav" }),
+        );
       })
       .catch(() => null);
     voiceCache.set(key, p);
@@ -66,38 +74,89 @@ export function preloadVoice(text: string): Promise<string | null> {
   return p;
 }
 
-function browserSpeak(text: string, opts: SpeakOpts) {
+function clearBrowserTimer() {
+  if (browserUtteranceTimer !== null) {
+    window.clearTimeout(browserUtteranceTimer);
+    browserUtteranceTimer = null;
+  }
+}
+
+function browserSpeak(
+  text: string,
+  opts: SpeakOpts,
+  isCancelled: () => boolean,
+) {
   const synth = window.speechSynthesis;
   synth.cancel();
+  clearBrowserTimer();
+
+  let finished = false;
+  const done = (isErr = false, errEvent?: SpeechSynthesisErrorEvent) => {
+    if (finished || isCancelled()) return;
+    finished = true;
+    clearBrowserTimer();
+    if (isErr && errEvent) opts.onError?.(errEvent);
+    else opts.onEnd?.();
+  };
+
   const u = new SpeechSynthesisUtterance(text);
   const voice = cachedVoice ?? pickKoreanVoice();
   if (voice) {
     u.voice = voice;
     u.lang = voice.lang;
   } else {
-    u.lang = 'ko-KR';
+    u.lang = "ko-KR";
   }
-  u.pitch = 1;
+  u.pitch = 0.96;
   u.rate = 1.02;
   u.volume = 1;
-  if (opts.onStart) u.onstart = () => opts.onStart?.();
-  if (opts.onEnd) u.onend = () => opts.onEnd?.();
-  if (opts.onError) u.onerror = (e) => opts.onError?.(e as SpeechSynthesisErrorEvent);
-  synth.speak(u);
+  u.onstart = () => {
+    if (!isCancelled()) opts.onStart?.();
+  };
+  u.onend = () => done(false);
+  u.onerror = (e) => done(true, e as SpeechSynthesisErrorEvent);
+
+  // Safety guard in case browser speechSynthesis stalls without firing onend
+  const maxWaitMs = Math.min(18000, Math.max(3500, text.length * 140));
+  browserUtteranceTimer = window.setTimeout(() => done(false), maxWaitMs);
+
+  try {
+    opts.onStart?.();
+    synth.speak(u);
+  } catch {
+    done(false);
+  }
 }
 
 export function speak(text: string, opts: SpeakOpts = {}) {
-  if (typeof window === 'undefined' || !text.trim()) {
+  if (typeof window === "undefined" || !text.trim()) {
     opts.onEnd?.();
     return { cancel: () => {} };
   }
   let cancelled = false;
+  const isCancelled = () => cancelled;
   stopSpeaking();
+
+  const playBrowserOrEnd = () => {
+    if (cancelled) return;
+    if (ttsSupported()) browserSpeak(text, opts, isCancelled);
+    else opts.onEnd?.();
+  };
+
+  if (serverVoiceUnavailable) {
+    playBrowserOrEnd();
+    return {
+      cancel: () => {
+        cancelled = true;
+        stopSpeaking();
+      },
+    };
+  }
+
   preloadVoice(text).then((url) => {
     if (cancelled) return;
     if (!url) {
-      if (ttsSupported()) browserSpeak(text, opts);
-      else opts.onEnd?.();
+      playBrowserOrEnd();
       return;
     }
     const audio = new Audio(url);
@@ -109,14 +168,13 @@ export function speak(text: string, opts: SpeakOpts = {}) {
     };
     audio.onerror = () => {
       if (currentAudio === audio) currentAudio = null;
-      if (ttsSupported()) browserSpeak(text, opts);
-      else opts.onEnd?.();
+      playBrowserOrEnd();
     };
     audio.play().catch(() => {
-      if (ttsSupported()) browserSpeak(text, opts);
-      else opts.onEnd?.();
+      playBrowserOrEnd();
     });
   });
+
   return {
     cancel: () => {
       cancelled = true;
@@ -126,6 +184,7 @@ export function speak(text: string, opts: SpeakOpts = {}) {
 }
 
 export function stopSpeaking() {
+  clearBrowserTimer();
   if (currentAudio) {
     currentAudio.pause();
     currentAudio = null;
@@ -147,8 +206,8 @@ export function resumeSpeaking() {
 
 export function sttSupported(): boolean {
   return (
-    typeof window !== 'undefined' &&
-    ('SpeechRecognition' in window || 'webkitSpeechRecognition' in window)
+    typeof window !== "undefined" &&
+    ("SpeechRecognition" in window || "webkitSpeechRecognition" in window)
   );
 }
 
@@ -160,31 +219,34 @@ type RecognitionEvents = {
 };
 
 export function startRecognition(events: RecognitionEvents) {
-  const Ctor =
-    (window as any).SpeechRecognition ||
-    (window as any).webkitSpeechRecognition;
+  const win = window as unknown as {
+    SpeechRecognition?: new () => SpeechRecognitionInstance;
+    webkitSpeechRecognition?: new () => SpeechRecognitionInstance;
+  };
+  const Ctor = win.SpeechRecognition || win.webkitSpeechRecognition;
   if (!Ctor) {
-    events.onError?.('not-supported');
+    events.onError?.("not-supported");
     return null;
   }
   const rec = new Ctor();
-  rec.lang = 'ko-KR';
+  rec.lang = "ko-KR";
   rec.continuous = true;
   rec.interimResults = true;
   rec.maxAlternatives = 1;
 
-  rec.onresult = (e: any) => {
-    let interim = '';
-    let final = '';
+  rec.onresult = (e: SpeechRecognitionResultEvent) => {
+    let interim = "";
+    let final = "";
     for (let i = e.resultIndex; i < e.results.length; i++) {
       const r = e.results[i];
+      if (!r?.[0]) continue;
       if (r.isFinal) final += r[0].transcript;
       else interim += r[0].transcript;
     }
     if (final) events.onResult?.(final.trim(), true);
     else if (interim) events.onResult?.(interim.trim(), false);
   };
-  rec.onerror = (e: any) => events.onError?.(e.error || 'error');
+  rec.onerror = (e: { error?: string }) => events.onError?.(e.error || "error");
   rec.onend = () => events.onEnd?.();
   rec.onstart = () => events.onStart?.();
 
@@ -210,4 +272,23 @@ export function startRecognition(events: RecognitionEvents) {
       }
     },
   };
+}
+
+interface SpeechRecognitionResultEvent {
+  resultIndex: number;
+  results: ArrayLike<{ isFinal: boolean; 0?: { transcript: string } }>;
+}
+
+interface SpeechRecognitionInstance {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  maxAlternatives: number;
+  onresult: ((e: SpeechRecognitionResultEvent) => void) | null;
+  onerror: ((e: { error?: string }) => void) | null;
+  onend: (() => void) | null;
+  onstart: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+  abort: () => void;
 }

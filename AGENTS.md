@@ -1,4 +1,5 @@
 <!-- LOVABLE:BEGIN -->
+
 > [!IMPORTANT]
 > This project is connected to [Lovable](https://lovable.dev). Avoid rewriting
 > published git history — force pushing, or rebasing/amending/squashing commits
@@ -27,9 +28,11 @@ use the editor.
   `LOVABLE_API_KEY`. When Lovable does not provide one, users can bring their
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
+
 <!-- LOVABLE:END -->
 
 ## passgate app rules
+
 - The app is a single client-only state machine in src/routes/index.tsx (ssr: false); screens live in src/components/passgate, client logic in src/lib/passgate. Why: ported from a Vite SPA that relies on browser speech/mic APIs.
 - AI questions, feedback and interviewer voice go through server functions in src/lib/interview.functions.ts (Lovable AI Gateway); client falls back to the local engine / browser TTS on failure. Why: the flow must never dead-end.
 - ID+password login resolves username -> email on the server (signInWithUsername) and never exposes emails to the browser. Why: privacy.

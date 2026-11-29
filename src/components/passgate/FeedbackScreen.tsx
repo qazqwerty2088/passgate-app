@@ -1,4 +1,4 @@
-import type React from 'react';
+import type React from "react";
 import {
   Award,
   CheckCircle2,
@@ -6,17 +6,23 @@ import {
   RotateCcw,
   Lightbulb,
   TrendingUp,
-} from 'lucide-react';
-import type { FeedbackSummary, FeedbackItem } from '@/lib/passgate/types';
+} from "lucide-react";
+import type { FeedbackSummary, FeedbackItem } from "@/lib/passgate/types";
+import { playClick, playConfirm } from "@/lib/passgate/sfx";
 
 type Props = {
   feedback: FeedbackSummary;
-  source: 'ai' | 'local';
+  source: "ai" | "local";
   onRestart: () => void;
   onHome: () => void;
 };
 
-export default function FeedbackScreen({ feedback, source, onRestart, onHome }: Props) {
+export default function FeedbackScreen({
+  feedback,
+  source,
+  onRestart,
+  onHome,
+}: Props) {
   const { overall, strengths, improvements, advice, items } = feedback;
 
   return (
@@ -42,15 +48,15 @@ export default function FeedbackScreen({ feedback, source, onRestart, onHome }: 
               <p className="text-sm text-stone-400 mb-1">종합 평가</p>
               <h2 className="text-2xl font-serif-kr font-bold mb-3">
                 {overall >= 80
-                  ? '우수한 면접 태도입니다'
+                  ? "우수한 면접 태도입니다"
                   : overall >= 60
-                    ? '무난한 흐름, 보완이 필요합니다'
+                    ? "무난한 흐름, 보완이 필요합니다"
                     : overall >= 40
-                      ? '기본은 갖췄으나 연습이 더 필요합니다'
-                      : '실전 대비가 시급합니다'}
+                      ? "기본은 갖췄으나 연습이 더 필요합니다"
+                      : "실전 대비가 시급합니다"}
               </h2>
               <p className="text-stone-400 leading-relaxed">{advice}</p>
-              {source === 'local' && (
+              {source === "local" && (
                 <p className="text-xs text-amber-400/70 mt-2 flex items-center gap-1 justify-center md:justify-start">
                   <AlertTriangle className="w-3.5 h-3.5" />
                   AI 서버가 연결되지 않아 기본 평가로 표시됩니다.
@@ -98,7 +104,9 @@ export default function FeedbackScreen({ feedback, source, onRestart, onHome }: 
                 ))}
               </ul>
             ) : (
-              <p className="text-sm text-stone-500">특별한 보완점이 감지되지 않았습니다.</p>
+              <p className="text-sm text-stone-500">
+                특별한 보완점이 감지되지 않았습니다.
+              </p>
             )}
           </Card>
         </section>
@@ -119,14 +127,20 @@ export default function FeedbackScreen({ feedback, source, onRestart, onHome }: 
         {/* Actions */}
         <div className="flex flex-col sm:flex-row gap-3 pb-12 pt-2">
           <button
-            onClick={onRestart}
+            onClick={() => {
+              playConfirm();
+              onRestart();
+            }}
             className="px-6 py-3 rounded-xl bg-amber-500 text-stone-950 font-bold hover:bg-amber-400 transition-colors flex items-center justify-center gap-2"
           >
             <RotateCcw className="w-4 h-4" />
             다시 연습하기
           </button>
           <button
-            onClick={onHome}
+            onClick={() => {
+              playClick();
+              onHome();
+            }}
             className="px-6 py-3 rounded-xl bg-stone-800 hover:bg-stone-700 font-medium transition-colors"
           >
             처음으로
@@ -141,11 +155,18 @@ function ScoreRing({ score }: { score: number }) {
   const r = 52;
   const c = 2 * Math.PI * r;
   const offset = c - (score / 100) * c;
-  const color = score >= 70 ? '#34d399' : score >= 50 ? '#fbbf24' : '#fb7185';
+  const color = score >= 70 ? "#34d399" : score >= 50 ? "#fbbf24" : "#fb7185";
   return (
     <div className="relative w-36 h-36 shrink-0">
       <svg className="w-36 h-36 -rotate-90" viewBox="0 0 120 120">
-        <circle cx="60" cy="60" r={r} fill="none" stroke="rgb(28 25 23)" strokeWidth="10" />
+        <circle
+          cx="60"
+          cy="60"
+          r={r}
+          fill="none"
+          stroke="rgb(28 25 23)"
+          strokeWidth="10"
+        />
         <circle
           cx="60"
           cy="60"
@@ -177,11 +198,11 @@ function Card({
 }: {
   title: string;
   icon: React.ReactNode;
-  accent: 'emerald' | 'sky';
+  accent: "emerald" | "sky";
   children: React.ReactNode;
 }) {
   const border =
-    accent === 'emerald' ? 'border-emerald-500/20' : 'border-sky-500/20';
+    accent === "emerald" ? "border-emerald-500/20" : "border-sky-500/20";
   return (
     <div className={`rounded-2xl border ${border} bg-stone-900/40 p-5`}>
       <div className="flex items-center gap-2 mb-3">
@@ -195,9 +216,9 @@ function Card({
 
 function ItemCard({ n, item }: { n: number; item: FeedbackItem }) {
   const diffLabel: Record<string, string> = {
-    warmup: '준비',
-    core: '핵심',
-    pressure: '압박',
+    warmup: "준비",
+    core: "핵심",
+    pressure: "압박",
   };
   return (
     <div className="rounded-2xl border border-stone-800 bg-stone-900/40 p-5">
@@ -215,10 +236,10 @@ function ItemCard({ n, item }: { n: number; item: FeedbackItem }) {
           <span
             className={`text-2xl font-bold ${
               item.scores.total >= 70
-                ? 'text-emerald-400'
+                ? "text-emerald-400"
                 : item.scores.total >= 50
-                  ? 'text-amber-400'
-                  : 'text-rose-400'
+                  ? "text-amber-400"
+                  : "text-rose-400"
             }`}
           >
             {item.scores.total}
@@ -243,7 +264,9 @@ function ItemCard({ n, item }: { n: number; item: FeedbackItem }) {
         </div>
       )}
 
-      <p className="mt-3 text-sm text-stone-300 leading-relaxed">{item.comment}</p>
+      <p className="mt-3 text-sm text-stone-300 leading-relaxed">
+        {item.comment}
+      </p>
 
       {item.keywords.length > 0 && (
         <div className="mt-3 flex flex-wrap gap-1.5">

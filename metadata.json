@@ -1,0 +1,6 @@
+{
+  "name": "passgate · 입시 면접 연습",
+  "description": "자기소개서 기반 AI 면접관과 고입·대입 압박 면접을 연습하세요.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
