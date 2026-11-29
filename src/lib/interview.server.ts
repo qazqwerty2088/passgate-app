@@ -1,3 +1,5 @@
+import { existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { GoogleGenAI, ThinkingLevel } from "@google/genai";
 
 export const INTERVIEWER_PERSONA = `너는 실제 한국 입시 면접장에 앉아 있는 15년 차 입학사정관(면접관)이다.
@@ -9,12 +11,45 @@ export const INTERVIEWER_PERSONA = `너는 실제 한국 입시 면접장에 앉
 - 정답을 유도하거나 칭찬으로 시작하지 않는다. 궁금하고 검증하려는 사람처럼 압박감 있게 묻는다.
 - 한국어로만 답한다.`;
 
+function readDotEnvKey(name: string): string | undefined {
+  try {
+    const envPath = resolve(process.cwd(), ".env");
+    if (!existsSync(envPath)) return undefined;
+    const raw = readFileSync(envPath, "utf8");
+    for (const line of raw.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith("#")) continue;
+      const eq = trimmed.indexOf("=");
+      if (eq === -1) continue;
+      const k = trimmed.slice(0, eq).trim();
+      if (k !== name) continue;
+      let v = trimmed.slice(eq + 1).trim();
+      if (
+        (v.startsWith('"') && v.endsWith('"')) ||
+        (v.startsWith("'") && v.endsWith("'"))
+      ) {
+        v = v.slice(1, -1);
+      }
+      return v || undefined;
+    }
+  } catch {
+    /* ignore fs errors */
+  }
+  return undefined;
+}
+
+function getGeminiApiKey(): string | undefined {
+  const fromEnv = process.env["GEMINI_API_KEY"]?.trim();
+  if (fromEnv) return fromEnv;
+  return readDotEnvKey("GEMINI_API_KEY");
+}
+
 export function hasGeminiApiKey(): boolean {
-  return Boolean(process.env["GEMINI_API_KEY"]?.trim());
+  return Boolean(getGeminiApiKey());
 }
 
 function getAiClient(): GoogleGenAI | null {
-  const apiKey = process.env["GEMINI_API_KEY"]?.trim();
+  const apiKey = getGeminiApiKey();
   if (!apiKey) return null;
   return new GoogleGenAI({
     apiKey,
