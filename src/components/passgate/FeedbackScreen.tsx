@@ -219,6 +219,7 @@ function ItemCard({ n, item }: { n: number; item: FeedbackItem }) {
     warmup: "준비",
     core: "핵심",
     pressure: "압박",
+    followup: "꼬리",
   };
   return (
     <div className="rounded-2xl border border-stone-800 bg-stone-900/40 p-5">
@@ -267,6 +268,18 @@ function ItemCard({ n, item }: { n: number; item: FeedbackItem }) {
       <p className="mt-3 text-sm text-stone-300 leading-relaxed">
         {item.comment}
       </p>
+
+      {item.exampleAnswer && (
+        <div className="mt-3 rounded-xl border border-amber-500/30 bg-amber-500/5 p-3.5">
+          <p className="text-xs font-bold text-amber-300 mb-1 flex items-center gap-1.5">
+            <Lightbulb className="w-3.5 h-3.5" />
+            아쉬운 점 보완 · 이렇게 답해보세요 (예시)
+          </p>
+          <p className="text-sm text-stone-200 leading-relaxed">
+            “{item.exampleAnswer}”
+          </p>
+        </div>
+      )}
 
       {item.keywords.length > 0 && (
         <div className="mt-3 flex flex-wrap gap-1.5">

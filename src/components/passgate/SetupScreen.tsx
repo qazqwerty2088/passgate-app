@@ -11,31 +11,33 @@ import {
   Loader2,
   LogOut,
   Lock,
-  KeyRound,
-  Eye,
-  EyeOff,
-  Trash2,
+  ListChecks,
+  Clock,
+  Infinity as InfinityIcon,
 } from "lucide-react";
-import { LEVELS, type InterviewLevel } from "@/lib/passgate/types";
+import {
+  LEVELS,
+  type InterviewLevel,
+  type InterviewMode,
+} from "@/lib/passgate/types";
 import { extractPdfText } from "@/lib/passgate/pdf";
-import {
-  resetVoiceCache,
-  sttSupported,
-  ttsSupported,
-} from "@/lib/passgate/speech";
+import { sttSupported, ttsSupported } from "@/lib/passgate/speech";
 import { playClick, playConfirm } from "@/lib/passgate/sfx";
-import {
-  clearStoredApiKey,
-  getStoredApiKey,
-  setStoredApiKey,
-} from "@/lib/passgate/geminiClient";
 
 type Props = {
-  onStart: (level: InterviewLevel, resume: string, useMic: boolean) => void;
+  onStart: (
+    level: InterviewLevel,
+    resume: string,
+    useMic: boolean,
+    mode: InterviewMode,
+  ) => void;
   isGuest: boolean;
   userEmail: string | null;
   onSignOut: () => void;
 };
+
+const COUNT_OPTIONS = [3, 5, 7, 10] as const;
+const MINUTE_OPTIONS = [3, 5, 10] as const;
 
 export default function SetupScreen({
   onStart,
@@ -52,50 +54,15 @@ export default function SetupScreen({
   const [dragOver, setDragOver] = useState(false);
   const [agreed, setAgreed] = useState(false);
 
-  // Browser-stored Gemini API key state
-  const [apiKeyInput, setApiKeyInput] = useState(() => getStoredApiKey());
-  const [savedKeyActive, setSavedKeyActive] = useState(() =>
-    Boolean(getStoredApiKey()),
-  );
-  const [showKey, setShowKey] = useState(false);
-  const [keyStatusMsg, setKeyStatusMsg] = useState<string | null>(null);
+  const [modeKind, setModeKind] = useState<InterviewMode["kind"]>("count");
+  const [questionCount, setQuestionCount] = useState<number>(7);
+  const [durationMinutes, setDurationMinutes] = useState<number>(5);
+  const [guestModeNotice, setGuestModeNotice] = useState(false);
 
   const inputRef = useRef<HTMLInputElement>(null);
 
   const micOk = sttSupported();
   const ttsOk = ttsSupported();
-
-  const handleSaveApiKey = () => {
-    const clean = apiKeyInput.trim();
-    if (!clean) {
-      playClick();
-      clearStoredApiKey();
-      resetVoiceCache();
-      setSavedKeyActive(false);
-      setKeyStatusMsg(
-        "API 키를 비웠습니다. 브라우저 기본 음성과 로컬 엔진으로 작동합니다.",
-      );
-      return;
-    }
-    playConfirm();
-    setStoredApiKey(clean);
-    resetVoiceCache();
-    setSavedKeyActive(true);
-    setKeyStatusMsg(
-      "브라우저 localStorage에 저장되었습니다. Gemini AI 면접관과 음성이 활성화됩니다.",
-    );
-  };
-
-  const handleClearApiKey = () => {
-    playClick();
-    setApiKeyInput("");
-    clearStoredApiKey();
-    resetVoiceCache();
-    setSavedKeyActive(false);
-    setKeyStatusMsg(
-      "저장된 API 키를 삭제했습니다. 브라우저 기본 음성으로 작동합니다.",
-    );
-  };
 
   const handleFile = useCallback(async (file: File) => {
     setError(null);
@@ -138,7 +105,13 @@ export default function SetupScreen({
   const start = () => {
     if (!canStart) return;
     playConfirm();
-    onStart(level, resume.trim(), useMic && micOk);
+    const resolvedMode: InterviewMode =
+      modeKind === "unlimited" && !isGuest
+        ? { kind: "unlimited" }
+        : modeKind === "timed"
+          ? { kind: "timed", minutes: durationMinutes }
+          : { kind: "count", count: questionCount };
+    onStart(level, resume.trim(), useMic && micOk, resolvedMode);
     setResume("");
     setFileName(null);
     setAgreed(false);
@@ -185,8 +158,7 @@ export default function SetupScreen({
           </h2>
           <p className="font-kr text-sm text-[#a0a0a0] max-w-2xl leading-relaxed">
             자기소개서를 올리거나 직접 적어주세요. 면접관 AI가 한국어로 맞춤
-            질문을 읽어주고, 압박 타이머와 결정적 순간의 중간 끊기·꼬리질문이
-            진행됩니다.
+            질문을 읽어주고, 실전처럼 압박 면접과 꼬리질문이 진행됩니다.
           </p>
         </section>
 
@@ -196,92 +168,13 @@ export default function SetupScreen({
             <div>
               <p className="font-pixel text-xs text-[#a0a0a0]">GUEST MODE</p>
               <p className="font-kr text-xs text-[#808080] mt-1">
-                게스트 모드에서는 기본 평가 요약이 제공됩니다. 계정을 만들면 AI
-                상세 피드백을 이용할 수 있습니다.
+                게스트 모드에서는 기본 평가 요약이 제공되며 무제한 면접은
+                제한됩니다. 계정을 만들면 AI 상세 피드백과 무제한 면접을 이용할
+                수 있습니다.
               </p>
             </div>
           </div>
         )}
-
-        {/* Gemini API Key input (saved in browser localStorage) */}
-        <section className="space-y-3">
-          <div className="flex items-center justify-between gap-2 flex-wrap">
-            <div className="flex items-center gap-2">
-              <KeyRound className="w-4 h-4 text-[#ffd700]" />
-              <h3 className="font-kr text-base font-bold">
-                Gemini API 키 설정 (선택)
-              </h3>
-            </div>
-            <span
-              className={`pixel-tag ${
-                savedKeyActive
-                  ? "border-[#34d399] text-[#34d399]"
-                  : "border-[#707070] text-[#a0a0a0]"
-              }`}
-            >
-              {savedKeyActive ? "GEMINI AI ON" : "LOCAL + BROWSER TTS"}
-            </span>
-          </div>
-          <div className="pixel-box p-4 space-y-3">
-            <p className="font-kr text-xs text-[#a0a0a0] leading-relaxed">
-              정적 호스팅 환경에서 브라우저가 직접 Gemini API를 호출하려면
-              본인의 API 키를 입력하세요. 입력한 키는 서버로 전송되지 않고 현재
-              브라우저의 <code className="text-[#ffd700]">localStorage</code>
-              에만 저장됩니다. 비워두면 브라우저 기본 음성과 로컬 분석 엔진으로
-              작동합니다.
-            </p>
-            <div className="flex flex-col sm:flex-row gap-2">
-              <div className="relative flex-1">
-                <input
-                  type={showKey ? "text" : "password"}
-                  value={apiKeyInput}
-                  onChange={(e) => {
-                    setApiKeyInput(e.target.value);
-                    setKeyStatusMsg(null);
-                  }}
-                  placeholder="Gemini API Key 입력 (예: AIza...)"
-                  className="pixel-input w-full px-3 py-2 pr-10 font-kr text-sm"
-                  autoComplete="off"
-                />
-                <button
-                  type="button"
-                  onClick={() => {
-                    playClick();
-                    setShowKey((s) => !s);
-                  }}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#909090] hover:text-[#e0e0e0]"
-                  title={showKey ? "숨기기" : "보기"}
-                >
-                  {showKey ? (
-                    <EyeOff className="w-4 h-4" />
-                  ) : (
-                    <Eye className="w-4 h-4" />
-                  )}
-                </button>
-              </div>
-              <button
-                type="button"
-                onClick={handleSaveApiKey}
-                className="pixel-btn-primary px-4 py-2 text-xs shrink-0"
-              >
-                저장
-              </button>
-              {savedKeyActive && (
-                <button
-                  type="button"
-                  onClick={handleClearApiKey}
-                  className="pixel-btn px-3 py-2 text-xs flex items-center justify-center gap-1 shrink-0 text-[#ff8a93]"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  삭제
-                </button>
-              )}
-            </div>
-            {keyStatusMsg && (
-              <p className="font-kr text-xs text-[#ffd700]">{keyStatusMsg}</p>
-            )}
-          </div>
-        </section>
 
         <section className="space-y-3">
           <StepLabel n={1} title="면접 단계 선택" />
@@ -423,8 +316,8 @@ export default function SetupScreen({
               <div className="text-left">
                 <p className="font-kr text-sm font-medium">마이크 음성 답변</p>
                 <p className="font-kr text-xs text-[#808080]">
-                  말하는 것이 텍스트로 변환되어 표시됩니다. (생각 5초 · 침묵
-                  12초)
+                  말하는 것이 텍스트로 변환되어 표시됩니다. (생각 2초 · 무응답
+                  5초 자동 넘김)
                 </p>
               </div>
               {!micOk && (
@@ -449,11 +342,11 @@ export default function SetupScreen({
               />
               <div className="text-left">
                 <p className="font-kr text-sm font-medium">
-                  키보드 직접 입력 (여유 시간 + 타이핑 이펙트)
+                  키보드 직접 입력 (픽셀 타건 이펙트)
                 </p>
                 <p className="font-kr text-xs text-[#808080]">
-                  마이크 없이 타자로 작성하며, 더 긴 생각/입력 시간(8초·28초)과
-                  타건 이펙트가 적용됩니다.
+                  마이크 없이 타자로 작성하며, 답변 완료 시 바로 다음 질문으로
+                  넘어갈 수 있습니다.
                 </p>
               </div>
             </button>
@@ -467,7 +360,182 @@ export default function SetupScreen({
         </section>
 
         <section className="space-y-3">
-          <StepLabel n={4} title="개인정보 이용 동의" />
+          <StepLabel
+            n={4}
+            title="면접 방식 설정"
+            hint="문항 수 · 시간 제한 · 무제한"
+          />
+          <div className="pixel-box p-4 space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  playClick();
+                  setGuestModeNotice(false);
+                  setModeKind("count");
+                }}
+                className={`p-3.5 border-2 text-left transition-colors ${
+                  modeKind === "count"
+                    ? "border-[#ffd700] bg-[#ffd700]/10"
+                    : "border-[#333] hover:border-[#555]"
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <ListChecks
+                    className={`w-4 h-4 ${modeKind === "count" ? "text-[#ffd700]" : "text-[#808080]"}`}
+                  />
+                  {modeKind === "count" && (
+                    <CheckCircle2 className="w-4 h-4 text-[#ffd700]" />
+                  )}
+                </div>
+                <p className="font-kr text-sm font-bold mt-2">문항 수 지정</p>
+                <p className="font-kr text-xs text-[#808080] mt-0.5">
+                  정해진 질문 개수만큼 진행
+                </p>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  playClick();
+                  setGuestModeNotice(false);
+                  setModeKind("timed");
+                }}
+                className={`p-3.5 border-2 text-left transition-colors ${
+                  modeKind === "timed"
+                    ? "border-[#ffd700] bg-[#ffd700]/10"
+                    : "border-[#333] hover:border-[#555]"
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <Clock
+                    className={`w-4 h-4 ${modeKind === "timed" ? "text-[#ffd700]" : "text-[#808080]"}`}
+                  />
+                  {modeKind === "timed" && (
+                    <CheckCircle2 className="w-4 h-4 text-[#ffd700]" />
+                  )}
+                </div>
+                <p className="font-kr text-sm font-bold mt-2">시간 제한 면접</p>
+                <p className="font-kr text-xs text-[#808080] mt-0.5">
+                  설정한 분(min) 동안 연속 진행
+                </p>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  playClick();
+                  if (isGuest) {
+                    setGuestModeNotice(true);
+                    return;
+                  }
+                  setGuestModeNotice(false);
+                  setModeKind("unlimited");
+                }}
+                className={`p-3.5 border-2 text-left transition-colors ${
+                  isGuest
+                    ? "border-[#333] bg-[#0d1b3e]/60 opacity-60 cursor-not-allowed"
+                    : modeKind === "unlimited"
+                      ? "border-[#ffd700] bg-[#ffd700]/10"
+                      : "border-[#333] hover:border-[#555]"
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <InfinityIcon
+                    className={`w-4 h-4 ${
+                      isGuest
+                        ? "text-[#606060]"
+                        : modeKind === "unlimited"
+                          ? "text-[#ffd700]"
+                          : "text-[#808080]"
+                    }`}
+                  />
+                  {isGuest ? (
+                    <span className="pixel-tag border-[#555] text-[#808080] text-[9px] gap-1">
+                      <Lock className="w-2.5 h-2.5" /> 게스트 불가
+                    </span>
+                  ) : (
+                    modeKind === "unlimited" && (
+                      <CheckCircle2 className="w-4 h-4 text-[#ffd700]" />
+                    )
+                  )}
+                </div>
+                <p className="font-kr text-sm font-bold mt-2">무제한 면접</p>
+                <p className="font-kr text-xs text-[#808080] mt-0.5">
+                  끝내기 전까지 질문이 계속 출제
+                </p>
+              </button>
+            </div>
+
+            {modeKind === "count" && (
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <span className="font-kr text-xs text-[#a0a0a0] mr-1">
+                  질문 개수:
+                </span>
+                {COUNT_OPTIONS.map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => {
+                      playClick();
+                      setQuestionCount(c);
+                    }}
+                    className={`px-3 py-1.5 text-xs font-kr border-2 transition-colors ${
+                      questionCount === c
+                        ? "border-[#ffd700] bg-[#ffd700] text-[#0d1b3e] font-bold"
+                        : "border-[#333a56] bg-[#0d1b3e] text-[#c0c0c0] hover:border-[#ffd700]/60"
+                    }`}
+                  >
+                    {c}문항
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {modeKind === "timed" && (
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <span className="font-kr text-xs text-[#a0a0a0] mr-1">
+                  면접 시간:
+                </span>
+                {MINUTE_OPTIONS.map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => {
+                      playClick();
+                      setDurationMinutes(m);
+                    }}
+                    className={`px-3 py-1.5 text-xs font-kr border-2 transition-colors ${
+                      durationMinutes === m
+                        ? "border-[#ffd700] bg-[#ffd700] text-[#0d1b3e] font-bold"
+                        : "border-[#333a56] bg-[#0d1b3e] text-[#c0c0c0] hover:border-[#ffd700]/60"
+                    }`}
+                  >
+                    {m}분
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {modeKind === "unlimited" && !isGuest && (
+              <p className="font-kr text-xs text-[#34d399]">
+                ✓ 무제한 모드: 면접 중 상단의 [면접 종료 · 결과 보기] 버튼을
+                누를 때까지 AI가 새로운 질문을 계속 생성합니다.
+              </p>
+            )}
+
+            {guestModeNotice && isGuest && (
+              <p className="font-kr text-xs text-[#ff8a93] flex items-center gap-1.5">
+                <Lock className="w-3.5 h-3.5" />
+                무제한 면접 기능은 게스트로 이용할 수 없습니다. 계정으로
+                로그인해 주세요.
+              </p>
+            )}
+          </div>
+        </section>
+
+        <section className="space-y-3">
+          <StepLabel n={5} title="개인정보 이용 동의" />
           <div className="pixel-box p-4 space-y-3 font-kr text-xs text-[#b0b0b0] leading-relaxed">
             <ul className="list-disc pl-5 space-y-1">
               <li>수집 항목: 자기소개서 내용, 면접 중 음성·텍스트 답변</li>

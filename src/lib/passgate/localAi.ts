@@ -172,11 +172,14 @@ export function generateResumeQuestions(
   level: InterviewLevel,
   resume: string,
   count = 7,
+  excludeQuestions: string[] = [],
 ): InterviewQuestion[] {
   const analysis = analyzeText(resume);
   const out: InterviewQuestion[] = [];
-  const seenText = new Set<string>();
-  let id = 0;
+  const seenText = new Set<string>(
+    excludeQuestions.map((q) => q.trim().slice(0, 30)),
+  );
+  let id = Date.now();
 
   for (const tpl of TEMPLATES) {
     if (out.length >= count) break;
@@ -189,19 +192,59 @@ export function generateResumeQuestions(
   }
 
   const pressureCount = out.filter((q) => q.difficulty === "pressure").length;
-  if (pressureCount < 2) {
-    const pressureExtras: string[] = [
-      "본인이 리더가 되어야 할 상황에서, 팀원 대부분이 본인의 의견에 반대한다면 어떻게 하겠습니까?",
-      "면접관이 본인의 자소서 내용 중 한 문장을 의심하고 있다고 느낀다면, 본인은 어떻게 대처하겠습니까?",
-      "본인이 대학(학교)에 입학하면 가장 먼저 하고 싶은 일은 무엇입니까? 단, 전공 수업은 제외합니다.",
+  if (pressureCount < 2 || out.length < count) {
+    const keywordExtras: { difficulty: QuestionDifficulty; text: string }[] = [
+      ...analysis.keywords.slice(0, 6).map((k) => ({
+        difficulty: "core" as const,
+        text: `자기소개서의 "${k.word}" 경험에서, 본인이 처음 세웠던 계획이 어긋났던 순간이 있다면 어떻게 수정했습니까?`,
+      })),
+      {
+        difficulty: "pressure",
+        text: "본인이 리더가 되어야 할 상황에서, 팀원 대부분이 본인의 의견에 반대한다면 어떻게 하겠습니까?",
+      },
+      {
+        difficulty: "pressure",
+        text: "면접관이 본인의 자소서 내용 중 한 문장을 의심하고 있다고 느낀다면, 본인은 어떻게 대처하겠습니까?",
+      },
+      {
+        difficulty: "pressure",
+        text: "본인이 대학(학교)에 입학하면 가장 먼저 하고 싶은 일은 무엇입니까? 단, 전공 수업은 제외합니다.",
+      },
+      {
+        difficulty: "core",
+        text: "지금까지 해온 활동 중 '이건 정말 실패했다'고 생각하는 일을 하나 꼽고, 왜 실패했는지 냉정하게 분석해 보세요.",
+      },
+      {
+        difficulty: "pressure",
+        text: "만약 오늘 면접에서 탈락한다면, 스스로 생각하는 가장 큰 원인은 무엇일 것 같습니까?",
+      },
+      {
+        difficulty: "core",
+        text: "최근 읽은 책이나 탐구 주제 중, 기존 통념과 반대되는 시각을 갖게 된 경험이 있다면 말해 보세요.",
+      },
     ];
-    for (const t of pressureExtras) {
+    for (const item of keywordExtras) {
       if (out.length >= count) break;
-      const key = t.slice(0, 30);
+      const key = item.text.slice(0, 30);
       if (seenText.has(key)) continue;
       seenText.add(key);
-      out.push({ id: `q-${id++}`, difficulty: "pressure", text: t });
+      out.push({
+        id: `q-${id++}`,
+        difficulty: item.difficulty,
+        text: item.text,
+      });
     }
+  }
+
+  // Infinite / unlimited fallback: synthesize fresh angle if all templates exhausted
+  let extraIdx = 1;
+  while (out.length < count) {
+    const kw =
+      analysis.keywords[extraIdx % Math.max(1, analysis.keywords.length)]
+        ?.word ?? "핵심 활동";
+    const text = `(${extraIdx}차 심화) "${kw}"와 관련해, 당시 본인의 판단을 숫자나 객관적 결과로 증명한다면 무엇을 들겠습니까?`;
+    out.push({ id: `q-${id++}`, difficulty: "core", text });
+    extraIdx += 1;
   }
 
   return out.slice(0, count);
@@ -247,8 +290,8 @@ export function evaluateLocalInterrupt(args: {
   const clean = args.partialAnswer.replace(/\s+/g, " ").trim();
   const charCount = clean.replace(/\s/g, "").length;
 
-  // Prefer interrupting on core or pressure moments once enough was said
-  if (charCount < 50) {
+  // Prefer interrupting once enough was spoken/typed
+  if (charCount < 38) {
     return { shouldInterrupt: false, cutLine: "", followUpQuestion: "" };
   }
 
@@ -256,23 +299,23 @@ export function evaluateLocalInterrupt(args: {
   const hasConcrete = CONCRETE_EVIDENCE.some((w) => clean.includes(w));
 
   if (
-    (args.difficulty === "core" || args.difficulty === "pressure") &&
+    args.difficulty !== "followup" &&
     hasCliche &&
     !hasConcrete &&
-    charCount >= 55
+    charCount >= 42
   ) {
     const matched = ABSTRACT_CLICHES.find((w) => clean.includes(w)) ?? "열심히";
     return {
       shouldInterrupt: true,
-      cutLine: `잠깐만요. 방금 "${matched}"라는 표현을 쓰셨는데, 거기까지만 들을게요.`,
+      cutLine: `잠깐만요. 방금 "${matched}"라고 하셨는데, 거기까지만 볼게요.`,
       followUpQuestion: `추상적인 말 말고, 본인이 빠졌을 때 그 활동 결과가 어떻게 달라졌을지 수치나 구체적 행동 하나로만 말해보세요.`,
     };
   }
 
-  if (charCount >= 115 && args.difficulty !== "followup") {
+  if (charCount >= 95 && args.difficulty !== "followup") {
     return {
       shouldInterrupt: true,
-      cutLine: "잠깐만요, 답변이 길어지고 있어서 핵심만 먼저 듣겠습니다.",
+      cutLine: "잠깐만요, 지금 내용에서 핵심만 먼저 확인하겠습니다.",
       followUpQuestion:
         "서론 빼고, 그래서 본인이 내린 결정과 그 결과의 한계점이 정확히 무엇이었습니까?",
     };
@@ -414,6 +457,13 @@ export function generateLocalFeedback(args: {
         scores: { content: 10, clarity: 15, attitude: 20, total: 15 },
         comment:
           '답변이 비어 있습니다. 실전 면접에서는 침묵보다 짧더라도 말을 시작하는 것이 낫습니다. "잘 모르겠지만 제 생각에는…"처럼 시작해 보세요.',
+        exampleAnswer: buildExampleAnswer(
+          t.question,
+          t.answer,
+          analysis,
+          level,
+          true,
+        ),
         keywords: ["침묵", "준비 부족"],
       };
     }
@@ -436,6 +486,13 @@ export function generateLocalFeedback(args: {
         total: score.total,
       },
       comment,
+      exampleAnswer: buildExampleAnswer(
+        t.question,
+        t.answer,
+        analysis,
+        level,
+        false,
+      ),
       keywords,
     };
   });
@@ -488,6 +545,35 @@ function buildItemComment(
     parts.push("압박 질문에서도 차분한 어조를 유지하는 연습이 필요합니다.");
   }
   return parts.join(" ");
+}
+
+function buildExampleAnswer(
+  question: string,
+  answer: string,
+  analysis: Analysis,
+  level: InterviewLevel,
+  skipped: boolean,
+): string {
+  const kw =
+    analysis.keywords[0]?.word ??
+    (level === "high" ? "학교 활동" : "전공 탐구");
+  const major =
+    analysis.majorHints[0] ?? (level === "high" ? "목표 진로" : "지원 전공");
+  if (skipped) {
+    return `질문 핵심부터 말씀드리겠습니다. 제가 자소서에 적은 '${kw}' 활동을 할 때 처음에는 시행착오가 있었지만, 원인을 수치와 기록으로 정리해 방법을 바꾼 뒤 팀 과제를 마무리할 수 있었습니다. 이 경험을 통해 ${major}에서도 문제를 끝까지 검증하는 태도를 길렀습니다.`;
+  }
+  if (
+    question.includes("단점") ||
+    question.includes("실패") ||
+    question.includes("한계")
+  ) {
+    return `제 가장 큰 약점은 완벽을 기하려다 초반 결정이 늦어지는 점이었습니다. 이를 보완하기 위해 '${kw}' 프로젝트부터는 마감 3일 전 중간 점검 기준을 정해 실행 속도를 높였고, 실제로 팀 제출 기한을 안정적으로 맞출 수 있었습니다.`;
+  }
+  const hasShort = answer.replace(/\s/g, "").length < 60;
+  if (hasShort) {
+    return `결론부터 말씀드리면 '${kw}' 과정에서 제가 직접 맡은 역할은 문제 원인을 쪼개 실험한 것이었습니다. 예를 들어 기존 방식의 오류율을 기록해 비교표를 만들었고, 팀원들과 2주간 수정안을 적용해 목표를 달성했습니다. 그 결과 ${major} 공부에 필요한 분석력을 확인했습니다.`;
+  }
+  return `방금 말씀드린 '${kw}' 사례를 조금 더 압축해 "결론(제가 한 핵심 역할) → 근거(구체적 수치·비교) → 배움(${major} 연결)" 순으로 3문장 안에 정리해 보세요. 예: "저는 당시 ~를 개선하기 위해 직접 ~를 측정해 ~% 향상시켰고, 이 경험이 ~의 기반이 되었습니다."`;
 }
 
 function aggregateStrengths(

@@ -7,10 +7,12 @@ import FeedbackScreen from "@/components/passgate/FeedbackScreen";
 import type {
   FeedbackSummary,
   InterviewLevel,
+  InterviewMode,
   InterviewQuestion,
   Turn,
 } from "@/lib/passgate/types";
 import { generateQuestions } from "@/lib/passgate/ai";
+import { resetVoiceCache } from "@/lib/passgate/speech";
 import {
   getStoredSession,
   signInGuest,
@@ -28,6 +30,10 @@ export default function App() {
   const [level, setLevel] = useState<InterviewLevel>("univ");
   const [activeResume, setActiveResume] = useState("");
   const [useMic, setUseMic] = useState(true);
+  const [interviewMode, setInterviewMode] = useState<InterviewMode>({
+    kind: "count",
+    count: 7,
+  });
   const [questions, setQuestions] = useState<InterviewQuestion[]>([]);
   const [runKey, setRunKey] = useState(0);
   const [feedback, setFeedback] = useState<FeedbackSummary | null>(null);
@@ -62,17 +68,33 @@ export default function App() {
   }, []);
 
   const startInterview = useCallback(
-    async (lvl: InterviewLevel, resume: string, mic: boolean) => {
+    async (
+      lvl: InterviewLevel,
+      resume: string,
+      mic: boolean,
+      mode: InterviewMode,
+    ) => {
+      const safeMode: InterviewMode =
+        mode.kind === "unlimited" && user?.isGuest
+          ? { kind: "count", count: 7 }
+          : mode;
       setLevel(lvl);
       setUseMic(mic);
+      setInterviewMode(safeMode);
       setActiveResume(resume);
+      resetVoiceCache();
       setPhase("loading-questions");
-      const { questions: qs } = await generateQuestions(lvl, resume, 7);
+      const initialCount = safeMode.kind === "count" ? safeMode.count : 7;
+      const { questions: qs } = await generateQuestions(
+        lvl,
+        resume,
+        initialCount,
+      );
       setQuestions(qs);
       setRunKey((k) => k + 1);
       setPhase("interview");
     },
-    [],
+    [user?.isGuest],
   );
 
   const finishInterview = useCallback(
@@ -128,6 +150,7 @@ export default function App() {
         level={level}
         resume={activeResume}
         useMic={useMic}
+        mode={interviewMode}
         questions={questions}
         isGuest={isGuest}
         onFinish={finishInterview}

@@ -21,6 +21,11 @@ export const LEVELS: LevelMeta[] = [
   },
 ];
 
+export type InterviewMode =
+  | { kind: "count"; count: number }
+  | { kind: "timed"; minutes: number }
+  | { kind: "unlimited" };
+
 export type QuestionDifficulty = "warmup" | "core" | "pressure" | "followup";
 
 export type InterviewQuestion = {
@@ -62,6 +67,7 @@ export type FeedbackItem = {
     total: number;
   };
   comment: string;
+  exampleAnswer?: string;
   keywords: string[];
 };
 
