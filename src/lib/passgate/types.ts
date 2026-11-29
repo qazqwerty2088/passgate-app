@@ -1,4 +1,6 @@
 export type InterviewLevel = "high" | "univ";
+export type InterviewerId = "warm_mentor" | "strict_officer" | "pressure_prof";
+
 export type LevelMeta = {
   id: InterviewLevel;
   label: string;
@@ -35,6 +37,21 @@ export type InterviewQuestion = {
   reason?: string;
 };
 
+export type PreviousTurnContext = {
+  question: string;
+  answer: string;
+};
+
+export type SchoolBriefing = {
+  schoolName: string;
+  category: string;
+  location: string;
+  summary: string;
+  keyFacts: string[];
+  commonMisconceptions: string[];
+  source: "ai" | "local";
+};
+
 export type TurnStatus =
   | "asking" // AI reading question aloud
   | "thinking" // pressure countdown
@@ -66,6 +83,8 @@ export type FeedbackItem = {
     attitude: number;
     total: number;
   };
+  praiseLine?: string;
+  urgentFixLine?: string;
   comment: string;
   exampleAnswer?: string;
   keywords: string[];
@@ -73,8 +92,102 @@ export type FeedbackItem = {
 
 export type FeedbackSummary = {
   overall: number;
+  praiseLine?: string;
+  urgentFixLine?: string;
   strengths: string[];
   improvements: string[];
   advice: string;
   items: FeedbackItem[];
+};
+
+export type InterviewRunStats = {
+  answeredCount: number;
+  totalQuestions: number;
+  finalStars: number;
+  timeToFiveStarsSec: number | null;
+  elapsedSec: number;
+  interviewerId: InterviewerId;
+  questionScores: { question: string; score: number }[];
+};
+
+export type DailyQuestItem = {
+  id: string;
+  title: string;
+  description: string;
+  target: number;
+  progress: number;
+  rewardXp: number;
+  rewardCoins: number;
+  claimed: boolean;
+};
+
+export type WeeklyLeagueEntry = {
+  rank: number;
+  username: string;
+  level: number;
+  weeklyXp: number;
+  avatarId: string;
+  bgId: string;
+  equippedBadge?: string;
+  online?: boolean;
+  isMe?: boolean;
+};
+
+export type WeeklyLeagueInfo = {
+  weekKey: string;
+  weekLabel: string;
+  tierName: string;
+  cohortNumber: number;
+  maxSlots: number;
+  myRank: number;
+  myWeeklyXp: number;
+  entries: WeeklyLeagueEntry[];
+};
+
+export type PlayerPublicProfile = {
+  username: string;
+  level: number;
+  xp: number;
+  coins?: number;
+  totalQuestions: number;
+  bestFiveStarTimeSec: number | null;
+  bestOverallScore?: number;
+  interviewsCompleted: number;
+  avatarId: string;
+  bgId: string;
+  equippedBadge?: string;
+  bio: string;
+  online?: boolean;
+  updatedAt: number;
+};
+
+export type PlayerSelfState = {
+  profile: PlayerPublicProfile;
+  coins: number;
+  bananaCount: number;
+  ownedItems: string[];
+  equippedBadge: string;
+  bestOverallScore: number;
+  friends: string[];
+  incomingRequests: string[];
+  outgoingRequests: string[];
+  dailyQuests: DailyQuestItem[];
+  weeklyLeague: WeeklyLeagueInfo;
+};
+
+export type LeaderboardData = {
+  mostQuestions: PlayerPublicProfile[];
+  fastestFiveStars: PlayerPublicProfile[];
+  highestLevel: PlayerPublicProfile[];
+};
+
+export type ChatMessage = {
+  id: string;
+  channel: string;
+  from: string;
+  fromAvatarId: string;
+  fromBgId: string;
+  fromLevel: number;
+  text: string;
+  createdAt: number;
 };

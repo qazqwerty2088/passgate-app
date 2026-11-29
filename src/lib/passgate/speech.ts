@@ -1,6 +1,12 @@
+import {
+  getAiRequestHeaders,
+  isAnyAiKeyAvailable,
+} from "@/lib/passgate/apiKeyStore";
+
 /**
- * Speech synthesis (Server-side Gemini TTS via /api/interview/tts with immediate
- * browser SpeechSynthesis fallback) and Web Speech Recognition.
+ * Speech synthesis (Server-side Gemini TTS via /api/interview/tts when an API key
+ * is active, with synchronous browser SpeechSynthesis fallback when no key is set)
+ * and Web Speech Recognition.
  */
 
 export function pickKoreanVoice(): SpeechSynthesisVoice | null {
@@ -55,14 +61,16 @@ export function warmVoices() {
 
 /** Fetch Gemini TTS audio from server (cached). Resolves to null on fallback. */
 export function preloadVoice(text: string): Promise<string | null> {
-  if (geminiVoiceUnavailable) return Promise.resolve(null);
+  if (geminiVoiceUnavailable || !isAnyAiKeyAvailable()) {
+    return Promise.resolve(null);
+  }
   const key = text.trim();
   if (!key) return Promise.resolve(null);
   let p = voiceCache.get(key);
   if (!p) {
     p = fetch("/api/interview/tts", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: getAiRequestHeaders(),
       body: JSON.stringify({ text: key.slice(0, 500) }),
     })
       .then(async (res) => {
@@ -106,7 +114,12 @@ function browserSpeak(
   isCancelled: () => boolean,
 ) {
   const synth = window.speechSynthesis;
-  synth.cancel();
+  try {
+    synth.cancel();
+    synth.resume();
+  } catch {
+    /* ignore */
+  }
   clearBrowserTimer();
 
   let finished = false;
@@ -141,6 +154,7 @@ function browserSpeak(
   try {
     opts.onStart?.();
     synth.speak(u);
+    synth.resume();
   } catch {
     done(false);
   }
@@ -161,7 +175,8 @@ export function speak(text: string, opts: SpeakOpts = {}) {
     else opts.onEnd?.();
   };
 
-  if (geminiVoiceUnavailable) {
+  // Synchronous browser voice path whenever no API key is configured
+  if (geminiVoiceUnavailable || !isAnyAiKeyAvailable()) {
     playBrowserOrEnd();
     return {
       cancel: () => {

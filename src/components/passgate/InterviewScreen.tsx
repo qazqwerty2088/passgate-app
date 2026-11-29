@@ -21,11 +21,16 @@ import {
 } from "lucide-react";
 import type {
   FeedbackSummary,
+  InterviewerId,
   InterviewLevel,
   InterviewMode,
   InterviewQuestion,
+  InterviewRunStats,
+  PreviousTurnContext,
+  SchoolBriefing,
   Turn,
 } from "@/lib/passgate/types";
+import { getInterviewerMeta } from "@/lib/passgate/cosmetics";
 import {
   preloadVoice,
   speak,
@@ -41,18 +46,42 @@ import {
   generateFollowUp,
   generateQuestions,
 } from "@/lib/passgate/ai";
+import { analyzeText, scoreAnswer } from "@/lib/passgate/analyzer";
 import {
+  detectLocalSchoolClaimIssue,
+  isAccurateSchoolExplanation,
+} from "@/lib/passgate/schoolKnowledge";
+import {
+  playBananaThrow,
   playClick,
   playConfirm,
   playCountdownBeep,
   playInterruptAlert,
   playNext,
+  playStarDown,
+  playStarUp,
   playTick,
   setSfxMuted,
 } from "@/lib/passgate/sfx";
+import {
+  FractionalPixelStar,
+  PixelBanana,
+  PixelFirstPersonStage,
+  type InterviewerExpression,
+} from "@/components/passgate/PixelSprites";
+import { ApiKeyHeaderButton } from "@/components/passgate/ApiKeySettingsModal";
+import { SocialHubHeaderButton } from "@/components/passgate/SocialHubModal";
+import {
+  consumeBananaApi,
+  getCachedSelfState,
+  subscribeSocialEvents,
+} from "@/lib/passgate/socialClient";
 
 type Props = {
   level: InterviewLevel;
+  interviewerId: InterviewerId;
+  targetSchool?: string;
+  schoolBriefing?: SchoolBriefing | null;
   resume: string;
   useMic: boolean;
   mode: InterviewMode;
@@ -62,11 +91,13 @@ type Props = {
     turns: Turn[],
     feedback: FeedbackSummary,
     source: "ai" | "local",
+    runStats: InterviewRunStats,
   ) => void;
   onExit: () => void;
 };
 
-type Phase = "asking" | "thinking" | "answering" | "reviewing" | "loading";
+type Phase =
+  "ready" | "asking" | "thinking" | "answering" | "reviewing" | "loading";
 
 type PixelSpark = {
   id: number;
@@ -78,11 +109,11 @@ type PixelSpark = {
   size: number;
 };
 
+const READY_SECONDS = 3;
 const THINK_SECONDS = 2;
 const NO_INPUT_TIMEOUT_SEC = 5;
 const MAX_INTERRUPTS = 2;
 const INTERRUPT_COOLDOWN_QUESTIONS = 2;
-const MAX_FOLLOW_UPS = 3;
 const PIXEL_COLORS = ["#ffd700", "#34d399", "#60a5fa", "#ffffff"];
 
 function formatMMSS(sec: number): string {
@@ -94,6 +125,9 @@ function formatMMSS(sec: number): string {
 
 export default function InterviewScreen({
   level,
+  interviewerId,
+  targetSchool = "",
+  schoolBriefing = null,
   resume,
   useMic,
   mode,
@@ -103,12 +137,15 @@ export default function InterviewScreen({
   onExit,
 }: Props) {
   const answerLimitSec = useMic ? 45 : 60;
+  const maxFollowUps = interviewerId === "warm_mentor" ? 3 : 4;
+  const interviewerMeta = getInterviewerMeta(interviewerId);
 
   const [questions, setQuestions] =
     useState<InterviewQuestion[]>(initialQuestions);
   const questionsRef = useRef<InterviewQuestion[]>(initialQuestions);
   const [idx, setIdx] = useState(0);
-  const [phase, setPhase] = useState<Phase>("asking");
+  const [phase, setPhase] = useState<Phase>("ready");
+  const [readyCountdown, setReadyCountdown] = useState(READY_SECONDS);
   const [turns, setTurns] = useState<Turn[]>([]);
   const [transcript, setTranscript] = useState("");
   const [interim, setInterim] = useState("");
@@ -131,21 +168,55 @@ export default function InterviewScreen({
 
   // Mid-answer interrupt state (0~2 times per interview, 2-question cooldown after each)
   const [interruptBanner, setInterruptBanner] = useState<string | null>(null);
+  const [interruptLocked, setInterruptLocked] = useState(false);
+  const interruptLockedRef = useRef(false);
+
+  // Fractional 0.00 ~ 5.00 star score & toast
+  const [stars, setStars] = useState(0);
+  const starsRef = useRef(0);
+  const [starToast, setStarToast] = useState<{
+    id: number;
+    delta: number;
+    reason: string;
+  } | null>(null);
+  const toastIdRef = useRef(1);
+  const toastTimerRef = useRef<number | null>(null);
+  const interviewStartedAtRef = useRef(Date.now());
+  const timeToFiveStarsSecRef = useRef<number | null>(null);
 
   // Pixel typing visual feedback
   const [typingPulseKey, setTypingPulseKey] = useState(0);
   const [keystrokeCount, setKeystrokeCount] = useState(0);
   const [pixelSparks, setPixelSparks] = useState<PixelSpark[]>([]);
 
+  // Easter egg Banana throw
+  const [bananaCount, setBananaCount] = useState(
+    () => getCachedSelfState()?.bananaCount ?? 0,
+  );
+  const [bananaBanner, setBananaBanner] = useState<string | null>(null);
+  const bananaBusyRef = useRef(false);
+
+  useEffect(() => {
+    return subscribeSocialEvents((ev) => {
+      if (ev.type === "self:update" && ev.state) {
+        setBananaCount(ev.state.bananaCount);
+      }
+    });
+  }, []);
+
   const q = questions[idx];
 
   const transcriptRef = useRef("");
-  const phaseRef = useRef<Phase>("asking");
+  const interimRef = useRef("");
+  const phaseRef = useRef<Phase>("ready");
   const idxRef = useRef(0);
   const turnsRef = useRef<Turn[]>([]);
   const mutedRef = useRef(false);
   const resumeRef = useRef(resume);
   const levelRef = useRef(level);
+  const interviewerIdRef = useRef<InterviewerId>(interviewerId);
+  const targetSchoolRef = useRef(targetSchool);
+  const schoolBriefingRef = useRef<SchoolBriefing | null>(schoolBriefing);
   const modeRef = useRef(mode);
   const isGuestRef = useRef(isGuest);
   const followUpCountRef = useRef(0);
@@ -159,6 +230,7 @@ export default function InterviewScreen({
   const interruptCooldownRef = useRef(0);
   const interruptCheckInFlightRef = useRef(false);
   const lastInterruptCheckLenRef = useRef(0);
+  const lastInterimCheckAtRef = useRef(0);
   const checksThisTurnRef = useRef(0);
   const fetchingMoreRef = useRef<Promise<InterviewQuestion[]> | null>(null);
   const sparkIdRef = useRef(1);
@@ -268,11 +340,19 @@ export default function InterviewScreen({
     if (fetchingMoreRef.current) return fetchingMoreRef.current;
 
     const existingTexts = questionsRef.current.map((item) => item.text);
+    const prevTurns: PreviousTurnContext[] = turnsRef.current
+      .filter((t) => !t.skipped && t.transcript.trim().length > 0)
+      .slice(-5)
+      .map((t) => ({ question: t.question, answer: t.transcript }));
     const p = generateQuestions(
       levelRef.current,
       resumeRef.current,
       5,
       existingTexts,
+      interviewerIdRef.current,
+      prevTurns,
+      targetSchoolRef.current,
+      schoolBriefingRef.current,
     )
       .then(({ questions: more }) => {
         if (more.length > 0) {
@@ -298,15 +378,48 @@ export default function InterviewScreen({
     return p;
   }, []);
 
+  const applyStarDelta = useCallback((rawDelta: number, reason: string) => {
+    const prev = starsRef.current;
+    const next = Math.max(
+      0,
+      Math.min(5, Math.round((prev + rawDelta) * 100) / 100),
+    );
+    starsRef.current = next;
+    setStars(next);
+    if (next >= 5 && timeToFiveStarsSecRef.current === null) {
+      timeToFiveStarsSecRef.current =
+        Math.round(((Date.now() - interviewStartedAtRef.current) / 1000) * 10) /
+        10;
+    }
+
+    if (rawDelta > 0) playStarUp();
+    else if (rawDelta < 0) playStarDown();
+
+    const id = toastIdRef.current++;
+    setStarToast({ id, delta: rawDelta, reason });
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setStarToast((cur) => (cur?.id === id ? null : cur));
+    }, 2800);
+  }, []);
+
   const commitTurn = useCallback(
     (skipped: boolean, interrupted: boolean, interruptedByAi = false) => {
       const cur = questionsRef.current[idxRef.current];
       if (!cur) return;
+      const combinedAnswer = `${transcriptRef.current}${
+        interimRef.current
+          ? (transcriptRef.current ? " " : "") + interimRef.current
+          : ""
+      }`.trim();
+
       const t: Turn = {
         questionId: cur.id,
         question: cur.text,
         difficulty: cur.difficulty,
-        transcript: transcriptRef.current.trim(),
+        transcript: combinedAnswer,
         status: skipped ? "skipped" : "reviewing",
         skipped,
         interrupted,
@@ -316,8 +429,46 @@ export default function InterviewScreen({
       };
       setTurns((prev) => [...prev, t]);
       turnsRef.current = [...turnsRef.current, t];
+
+      if (skipped || combinedAnswer.replace(/\s/g, "").length < 4) {
+        applyStarDelta(-0.3, "답변 미응답 / 건너뜀");
+      } else if (interruptedByAi) {
+        applyStarDelta(-0.15, "면접관 중간 제지");
+      } else {
+        const schoolIssue = targetSchoolRef.current
+          ? detectLocalSchoolClaimIssue(
+              combinedAnswer,
+              targetSchoolRef.current,
+              schoolBriefingRef.current,
+            )
+          : null;
+        if (schoolIssue) {
+          applyStarDelta(-0.4, schoolIssue.shortToast);
+        } else {
+          const analysis = analyzeText(resumeRef.current);
+          const s = scoreAnswer(combinedAnswer, cur.text, analysis);
+          const schoolAccurate =
+            targetSchoolRef.current &&
+            isAccurateSchoolExplanation(
+              combinedAnswer,
+              targetSchoolRef.current,
+              schoolBriefingRef.current,
+            );
+          if (schoolAccurate && s.total >= 60) {
+            applyStarDelta(0.95, "학교 이해도 및 논리 우수!");
+          } else if (s.total >= 80) {
+            applyStarDelta(0.9, "구체적이고 설득력 있는 답변!");
+          } else if (s.total >= 65) {
+            applyStarDelta(0.55, "논리가 탄탄한 답변!");
+          } else if (s.total >= 48) {
+            applyStarDelta(0.25, "기본 방향 양호");
+          } else {
+            applyStarDelta(-0.25, "구체적 근거·사례 부족");
+          }
+        }
+      }
     },
-    [],
+    [applyStarDelta],
   );
 
   // ---------- finish ----------
@@ -333,6 +484,27 @@ export default function InterviewScreen({
     clearInterruptDebounce();
     interruptAI();
     const finalTurns = turnsRef.current;
+    const answeredCount = finalTurns.filter(
+      (t) => !t.skipped && t.transcript.trim().length > 0,
+    ).length;
+    const analysis = analyzeText(resumeRef.current);
+    const fallbackQuestionScores = finalTurns.map((t) => ({
+      question: t.question,
+      score: t.skipped
+        ? 0
+        : scoreAnswer(t.transcript, t.question, analysis).total,
+    }));
+    const baseRunStats: InterviewRunStats = {
+      answeredCount,
+      totalQuestions: finalTurns.length,
+      finalStars: starsRef.current,
+      timeToFiveStarsSec: timeToFiveStarsSecRef.current,
+      elapsedSec: Math.round(
+        (Date.now() - interviewStartedAtRef.current) / 1000,
+      ),
+      interviewerId: interviewerIdRef.current,
+      questionScores: fallbackQuestionScores,
+    };
     const payload = finalTurns.map((t) => ({
       question: t.question,
       difficulty: t.difficulty,
@@ -345,8 +517,20 @@ export default function InterviewScreen({
         resumeRef.current,
         payload,
         !isGuestRef.current,
+        targetSchoolRef.current,
+        schoolBriefingRef.current,
       );
-      onFinish(finalTurns, feedback, source);
+      const aiQuestionScores = feedback.items.map((it) => ({
+        question: it.question,
+        score: it.skipped ? 0 : it.scores.total,
+      }));
+      onFinish(finalTurns, feedback, source, {
+        ...baseRunStats,
+        questionScores:
+          aiQuestionScores.length > 0
+            ? aiQuestionScores
+            : fallbackQuestionScores,
+      });
     } catch {
       onFinish(
         finalTurns,
@@ -358,6 +542,7 @@ export default function InterviewScreen({
           items: [],
         },
         "local",
+        baseRunStats,
       );
     }
   }, [
@@ -368,11 +553,16 @@ export default function InterviewScreen({
     onFinish,
   ]);
 
-  // Timed mode global countdown
+  // Timed mode global countdown (pauses during initial 3s ready phase)
   useEffect(() => {
     if (mode.kind !== "timed") return;
     const id = window.setInterval(() => {
-      if (finishingRef.current || phaseRef.current === "loading") return;
+      if (
+        finishingRef.current ||
+        phaseRef.current === "loading" ||
+        phaseRef.current === "ready"
+      )
+        return;
       sessionRemainingRef.current = Math.max(
         0,
         sessionRemainingRef.current - 1,
@@ -411,8 +601,11 @@ export default function InterviewScreen({
 
       setError(null);
       setInterruptBanner(null);
+      interruptLockedRef.current = false;
+      setInterruptLocked(false);
       setTranscript("");
       setInterim("");
+      interimRef.current = "";
       setKeystrokeCount(0);
       setHasStartedInput(false);
       hasStartedInputRef.current = false;
@@ -423,6 +616,7 @@ export default function InterviewScreen({
       transcriptRef.current = "";
       skipUsedRef.current = false;
       lastInterruptCheckLenRef.current = 0;
+      lastInterimCheckAtRef.current = 0;
       checksThisTurnRef.current = 0;
       interruptCheckInFlightRef.current = false;
 
@@ -520,7 +714,18 @@ export default function InterviewScreen({
 
       clearAnswerTimer();
       clearInterruptDebounce();
-      stopListening();
+      // Abort mic & lock text input immediately so user sees and feels the cut-off
+      if (recognitionRef.current) {
+        try {
+          recognitionRef.current.abort();
+        } catch {
+          /* noop */
+        }
+        recognitionRef.current = null;
+      }
+      setListening(false);
+      interruptLockedRef.current = true;
+      setInterruptLocked(true);
       playInterruptAlert();
 
       interruptsUsedRef.current += 1;
@@ -528,10 +733,6 @@ export default function InterviewScreen({
       interruptCooldownRef.current = INTERRUPT_COOLDOWN_QUESTIONS + 1;
 
       setInterruptBanner(cutLine);
-      setPhase("asking");
-      phaseRef.current = "asking";
-
-      // Commit partial answer as interrupted by AI
       commitTurn(false, true, true);
 
       // Splice the sharp follow-up question directly next
@@ -547,30 +748,27 @@ export default function InterviewScreen({
       questionsRef.current = newQueue;
       setQuestions(newQueue);
 
+      const proceed = () => {
+        setAiSpeaking(false);
+        interruptLockedRef.current = false;
+        setInterruptLocked(false);
+        setPhase("asking");
+        phaseRef.current = "asking";
+        void goNext();
+      };
+
       const spokenCut = cutLine || "잠깐만요, 거기까지 듣겠습니다.";
       if (!mutedRef.current && ttsSupported()) {
         setAiSpeaking(true);
         speakHandleRef.current = speak(spokenCut, {
-          onEnd: () => {
-            setAiSpeaking(false);
-            void goNext();
-          },
-          onError: () => {
-            setAiSpeaking(false);
-            void goNext();
-          },
+          onEnd: () => window.setTimeout(proceed, 350),
+          onError: () => window.setTimeout(proceed, 1200),
         });
       } else {
-        window.setTimeout(() => void goNext(), 1100);
+        window.setTimeout(proceed, 1500);
       }
     },
-    [
-      clearAnswerTimer,
-      clearInterruptDebounce,
-      stopListening,
-      commitTurn,
-      goNext,
-    ],
+    [clearAnswerTimer, clearInterruptDebounce, commitTurn, goNext],
   );
 
   const runInterruptEvaluation = useCallback(
@@ -587,9 +785,9 @@ export default function InterviewScreen({
       if (!cur) return;
 
       const compactLen = textSnapshot.replace(/\s/g, "").length;
-      if (compactLen < 38 || compactLen - lastInterruptCheckLenRef.current < 24)
+      if (compactLen < 22 || compactLen - lastInterruptCheckLenRef.current < 16)
         return;
-      if (checksThisTurnRef.current >= 2) return;
+      if (checksThisTurnRef.current >= 3) return;
 
       lastInterruptCheckLenRef.current = compactLen;
       checksThisTurnRef.current += 1;
@@ -602,6 +800,9 @@ export default function InterviewScreen({
           difficulty: cur.difficulty,
           partialAnswer: textSnapshot,
           resume: resumeRef.current,
+          interviewerId: interviewerIdRef.current,
+          targetSchool: targetSchoolRef.current,
+          schoolBriefing: schoolBriefingRef.current,
         });
         if (
           res.shouldInterrupt &&
@@ -629,11 +830,11 @@ export default function InterviewScreen({
         return;
 
       const compactLen = latestText.replace(/\s/g, "").length;
-      if (compactLen < 38) return;
+      if (compactLen < 22) return;
 
       if (
-        compactLen >= 82 &&
-        compactLen - lastInterruptCheckLenRef.current >= 26
+        compactLen >= 52 &&
+        compactLen - lastInterruptCheckLenRef.current >= 18
       ) {
         clearInterruptDebounce();
         void runInterruptEvaluation(latestText);
@@ -643,9 +844,14 @@ export default function InterviewScreen({
       clearInterruptDebounce();
       interruptDebounceRef.current = window.setTimeout(() => {
         if (phaseRef.current === "answering") {
-          void runInterruptEvaluation(transcriptRef.current);
+          const snapshot = `${transcriptRef.current}${
+            interimRef.current
+              ? (transcriptRef.current ? " " : "") + interimRef.current
+              : ""
+          }`.trim();
+          void runInterruptEvaluation(snapshot);
         }
-      }, 1300);
+      }, 950);
     },
     [clearInterruptDebounce, runInterruptEvaluation],
   );
@@ -698,19 +904,35 @@ export default function InterviewScreen({
     setListening(true);
     const rec = startRecognition({
       onResult: (text, isFinal) => {
+        if (interruptLockedRef.current || phaseRef.current !== "answering") {
+          return;
+        }
         if (text.trim().length > 0) {
           markInputActivity();
+          setTypingPulseKey((k) => k + 1);
+          setKeystrokeCount((c) => c + 1);
+          spawnPixelSparks();
         }
         if (isFinal) {
           const nextText = transcriptRef.current
             ? transcriptRef.current + " " + text
             : text;
           transcriptRef.current = nextText;
+          interimRef.current = "";
           setTranscript(nextText);
           setInterim("");
           scheduleInterruptCheck(nextText);
         } else {
+          interimRef.current = text;
           setInterim(text);
+          const combined = transcriptRef.current
+            ? transcriptRef.current + " " + text
+            : text;
+          const now = Date.now();
+          if (now - lastInterimCheckAtRef.current > 1100) {
+            lastInterimCheckAtRef.current = now;
+            scheduleInterruptCheck(combined);
+          }
         }
       },
       onError: (err) => {
@@ -725,15 +947,25 @@ export default function InterviewScreen({
       },
       onEnd: () => {
         setListening(false);
-        if (phaseRef.current === "answering" && useMic && !mutedRef.current) {
+        if (
+          phaseRef.current === "answering" &&
+          useMic &&
+          !mutedRef.current &&
+          !interruptLockedRef.current
+        ) {
           window.setTimeout(() => {
-            if (phaseRef.current === "answering") startListening();
+            if (
+              phaseRef.current === "answering" &&
+              !interruptLockedRef.current
+            ) {
+              startListening();
+            }
           }, 250);
         }
       },
     });
     recognitionRef.current = rec;
-  }, [useMic, markInputActivity, scheduleInterruptCheck]);
+  }, [useMic, markInputActivity, scheduleInterruptCheck, spawnPixelSparks]);
 
   // ---------- silence / user skip cut-in ----------
   const aiCutIn = useCallback(
@@ -776,7 +1008,13 @@ export default function InterviewScreen({
 
   // ---------- submit answer ----------
   const handleSubmitAnswer = useCallback(async () => {
-    if (phaseRef.current !== "answering" || finishingRef.current) return;
+    if (
+      phaseRef.current !== "answering" ||
+      finishingRef.current ||
+      interruptLockedRef.current
+    ) {
+      return;
+    }
     const text = transcriptRef.current.trim();
     if (!text) {
       playClick();
@@ -794,10 +1032,14 @@ export default function InterviewScreen({
     const cur = questionsRef.current[curIdx];
     const compactLen = text.replace(/\s/g, "").length;
 
-    if (cur && followUpCountRef.current < MAX_FOLLOW_UPS && compactLen >= 10) {
+    if (cur && followUpCountRef.current < maxFollowUps && compactLen >= 10) {
       setPhase("reviewing");
       phaseRef.current = "reviewing";
       try {
+        const prevTurns: PreviousTurnContext[] = turnsRef.current
+          .filter((t) => !t.skipped && t.transcript.trim().length > 0)
+          .slice(-5)
+          .map((t) => ({ question: t.question, answer: t.transcript }));
         const fu = await generateFollowUp({
           question: cur.text,
           answer: text,
@@ -805,6 +1047,10 @@ export default function InterviewScreen({
           level: levelRef.current,
           difficulty: cur.difficulty,
           turnIndex: turnsRef.current.length,
+          interviewerId: interviewerIdRef.current,
+          previousTurns: prevTurns,
+          targetSchool: targetSchoolRef.current,
+          schoolBriefing: schoolBriefingRef.current,
         });
         if (fu) {
           const newQueue = [...questionsRef.current];
@@ -827,6 +1073,7 @@ export default function InterviewScreen({
     commitTurn,
     goNext,
     aiCutIn,
+    maxFollowUps,
   ]);
 
   const startAnsweringTimer = useCallback(() => {
@@ -874,7 +1121,7 @@ export default function InterviewScreen({
 
   // ---------- user actions ----------
   const handleSkip = useCallback(() => {
-    if (skipUsedRef.current) return;
+    if (skipUsedRef.current || interruptLockedRef.current) return;
     playClick();
     skipUsedRef.current = true;
     if (phaseRef.current === "asking") {
@@ -902,6 +1149,67 @@ export default function InterviewScreen({
     void finishInterview();
   }, [commitTurn, finishInterview]);
 
+  const handleThrowBanana = useCallback(async () => {
+    if (bananaCount <= 0 || bananaBusyRef.current || finishingRef.current)
+      return;
+    if (
+      phaseRef.current !== "asking" &&
+      phaseRef.current !== "thinking" &&
+      phaseRef.current !== "answering"
+    ) {
+      return;
+    }
+    bananaBusyRef.current = true;
+    playBananaThrow();
+    if (countdownTimerRef.current)
+      window.clearInterval(countdownTimerRef.current);
+    clearAnswerTimer();
+    clearInterruptDebounce();
+    stopListening();
+    interruptAI();
+    interruptLockedRef.current = false;
+    setInterruptLocked(false);
+
+    setBananaCount((c) => Math.max(0, c - 1));
+    void consumeBananaApi();
+    setBananaBanner(
+      "🍌 쓱—! 던진 바나나에 면접관이 미끄러져 질문을 잊어버렸습니다!",
+    );
+    applyStarDelta(0.5, "전설의 바나나 이스터에그!");
+
+    const cur = questionsRef.current[idxRef.current];
+    if (cur) {
+      const bananaTurn: Turn = {
+        questionId: cur.id,
+        question: cur.text,
+        difficulty: cur.difficulty,
+        transcript: "(🍌 바나나 투척으로 위기 모면!)",
+        status: "reviewing",
+        skipped: false,
+        interrupted: true,
+        interruptedByAi: false,
+        startedAt: Date.now(),
+        endedAt: Date.now(),
+      };
+      setTurns((prev) => [...prev, bananaTurn]);
+      turnsRef.current = [...turnsRef.current, bananaTurn];
+    }
+
+    window.setTimeout(() => {
+      setBananaBanner(null);
+      bananaBusyRef.current = false;
+      void goNext();
+    }, 1550);
+  }, [
+    bananaCount,
+    clearAnswerTimer,
+    clearInterruptDebounce,
+    stopListening,
+    interruptAI,
+    applyStarDelta,
+    goNext,
+  ]);
+
   const toggleMute = useCallback(() => {
     setMuted((m) => {
       const next = !m;
@@ -913,12 +1221,35 @@ export default function InterviewScreen({
   }, [interruptAI]);
 
   useEffect(() => {
-    if (questionsRef.current.length > 0) {
-      beginQuestion(0);
+    if (questionsRef.current.length === 0) return;
+    if (questionsRef.current[0]) {
+      void preloadVoice(questionsRef.current[0].text);
     }
+    setPhase("ready");
+    phaseRef.current = "ready";
+    setReadyCountdown(READY_SECONDS);
+    playCountdownBeep(false);
+
+    let rem = READY_SECONDS;
+    const readyTimer = window.setInterval(() => {
+      rem -= 1;
+      if (rem > 0) {
+        setReadyCountdown(rem);
+        playCountdownBeep(rem === 1);
+      } else {
+        window.clearInterval(readyTimer);
+        interviewStartedAtRef.current = Date.now();
+        beginQuestion(0);
+      }
+    }, 1000);
+
     return () => {
+      window.clearInterval(readyTimer);
       if (countdownTimerRef.current)
         window.clearInterval(countdownTimerRef.current);
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
       clearAnswerTimer();
       clearInterruptDebounce();
       stopListening();
@@ -983,17 +1314,25 @@ export default function InterviewScreen({
     vignetteAlpha = hasStartedInput ? 0.1 + p * 0.45 : 0.18 + p * 0.4;
   }
 
-  const answerPct =
-    answerTotalSec > 0
-      ? Math.max(0, (answerRemaining / answerTotalSec) * 100)
-      : 0;
-  const answerUrgent =
-    answerRemaining <= 3 || (!hasStartedInput && answerRemaining <= 3);
-  const answerWarn = !answerUrgent && answerPct <= 40;
-  const ledActiveCount = Math.min(
-    10,
-    keystrokeCount % 11 === 0 && keystrokeCount > 0 ? 10 : keystrokeCount % 11,
-  );
+  let expression: InterviewerExpression = "neutral";
+  if (bananaBanner) {
+    expression = "strict";
+  } else if (interruptBanner || interruptLocked) {
+    expression = "strict";
+  } else if (phase === "reviewing") {
+    expression = "skeptical";
+  } else if (phase === "thinking" || phase === "answering") {
+    expression =
+      interviewerId === "warm_mentor" && transcript.trim().length > 25
+        ? "impressed"
+        : "listening";
+  } else if (interviewerId === "warm_mentor") {
+    expression = "warm";
+  } else if (interviewerId === "strict_officer") {
+    expression = "skeptical";
+  } else {
+    expression = "strict";
+  }
 
   return (
     <div className="min-h-screen flex flex-col relative">
@@ -1009,22 +1348,22 @@ export default function InterviewScreen({
         }}
       />
 
-      <header className="border-b-2 border-[#333] bg-[#1a1a2e]/95 backdrop-blur sticky top-0 z-10">
-        <div className="max-w-5xl mx-auto px-6 py-4">
-          <div className="flex items-center justify-between gap-4 flex-wrap">
+      <header className="border-b-2 border-[#7d98e0] bg-[#293d78]/95 backdrop-blur sticky top-0 z-30">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-2.5">
+          <div className="flex items-center justify-between gap-3 flex-wrap">
             <div className="flex items-center gap-3 flex-wrap">
               <button
                 onClick={() => {
                   playClick();
                   onExit();
                 }}
-                className="font-kr text-sm text-[#909090] hover:text-[#e0e0e0]"
+                className="font-kr text-sm text-[#dce7ff] hover:text-[#ffffff]"
               >
                 ◀ 나가기
               </button>
-              <span className="text-[#444]">|</span>
+              <span className="text-[#7d98e0]">|</span>
               {mode.kind === "unlimited" ? (
-                <span className="font-pixel text-xs text-[#34d399] flex items-center gap-1.5">
+                <span className="font-pixel text-xs text-[#6ee7b7] flex items-center gap-1.5">
                   <InfinityIcon className="w-4 h-4" /> Q{idx + 1}
                 </span>
               ) : (
@@ -1036,7 +1375,7 @@ export default function InterviewScreen({
                 <span
                   className={`pixel-tag flex items-center gap-1 ${
                     sessionRemaining <= 30
-                      ? "border-[#ff4757] text-[#ff4757]"
+                      ? "border-[#ff6b8b] text-[#ff9eb3]"
                       : "border-[#ffd700] text-[#ffd700]"
                   }`}
                 >
@@ -1045,18 +1384,52 @@ export default function InterviewScreen({
                 </span>
               )}
               {followUpCount > 0 && (
-                <span className="text-xs text-[#c084fc] flex items-center gap-1 ml-1 font-kr">
+                <span className="text-xs text-[#e9d5ff] flex items-center gap-1 ml-1 font-kr">
                   <MessageCircleMore className="w-3.5 h-3.5" />
                   꼬리 {followUpCount}
                 </span>
               )}
               {isGuest && (
-                <span className="pixel-tag border-[#707070] text-[#909090] flex items-center gap-1">
+                <span className="pixel-tag border-[#b8ccff] text-[#dce7ff] flex items-center gap-1">
                   <Lock className="w-3 h-3" /> GUEST
                 </span>
               )}
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
+              {/* 5.00 Fractional Star Gauge */}
+              <div
+                className="flex items-center gap-1.5 border-2 border-[#ffd700]/85 bg-[#24366b] px-2.5 py-1"
+                title="면접 별 포인트 (5점 만점)"
+              >
+                <div className="flex items-center gap-0.5">
+                  {Array.from({ length: 5 }).map((_, i) => (
+                    <FractionalPixelStar
+                      key={i}
+                      fillRatio={Math.max(0, Math.min(1, stars - i))}
+                      className="w-3.5 h-3.5"
+                    />
+                  ))}
+                </div>
+                <span className="font-pixel text-[10px] text-[#ffd700]">
+                  {stars.toFixed(2)}
+                </span>
+              </div>
+              {bananaCount > 0 &&
+                (phase === "asking" ||
+                  phase === "thinking" ||
+                  phase === "answering") && (
+                  <button
+                    type="button"
+                    onClick={() => void handleThrowBanana()}
+                    className="pixel-btn-primary px-2.5 py-1 text-xs flex items-center gap-1.5"
+                    title="면접관에게 바나나를 던져 이 질문을 즉시 넘깁니다!"
+                  >
+                    <PixelBanana className="w-4 h-4" />
+                    던지기 (x{bananaCount})
+                  </button>
+                )}
+              <SocialHubHeaderButton isGuest={isGuest} compact />
+              <ApiKeyHeaderButton compact />
               {(mode.kind === "unlimited" ||
                 (mode.kind === "timed" && turns.length > 0)) && (
                 <button
@@ -1080,7 +1453,7 @@ export default function InterviewScreen({
               </button>
             </div>
           </div>
-          <div className="mt-3 h-3 bg-[#0d1b3e] border-2 border-[#333] overflow-hidden">
+          <div className="mt-2 h-2.5 bg-[#24366b] border-2 border-[#7d98e0] overflow-hidden">
             <div
               className="h-full bg-[#ffd700] transition-all duration-500"
               style={{ width: `${progressPct}%` }}
@@ -1089,392 +1462,159 @@ export default function InterviewScreen({
         </div>
       </header>
 
-      <main className="flex-1 max-w-5xl w-full mx-auto px-6 py-8 space-y-6 relative z-10">
-        {/* AI mid-answer interrupt flash */}
-        {interruptBanner && (
-          <div className="border-2 border-[#ff4757] bg-[#ff4757]/15 px-5 py-4 flex items-center gap-3 animate-interrupt-shake">
-            <Zap className="w-5 h-5 text-[#ff4757] shrink-0" />
-            <div>
-              <p className="font-pixel text-[11px] text-[#ff4757]">
-                INTERVIEWER INTERRUPT!
-              </p>
-              <p className="font-kr text-sm text-[#ffd6da] mt-1">
-                “{interruptBanner}”
-              </p>
-            </div>
-          </div>
-        )}
-
-        <div className="flex items-center gap-3 flex-wrap">
-          <span
-            className={`pixel-tag ${difficultyColor[q?.difficulty ?? "core"]}`}
-          >
-            {difficultyLabel[q?.difficulty ?? "core"]}
-          </span>
-          {q?.reason === "off_topic" && (
-            <span className="text-xs text-[#ff8a93] font-kr">
-              · 동문서답 추궁
-            </span>
-          )}
-          {q?.reason === "abstract" && (
-            <span className="text-xs text-[#ffd700] font-kr">
-              · 구체성 검증
-            </span>
-          )}
-          {q?.reason === "interrupt" && (
-            <span className="text-xs text-[#ff4757] font-kr">
-              · 중간 개입 질문
-            </span>
-          )}
-          {phase === "asking" && aiSpeaking && (
-            <span className="text-xs text-[#a0a0a0] flex items-center gap-1.5 font-kr">
-              <span className="w-2 h-2 bg-[#ffd700] animate-pixel-blink" />
-              질문 읽는 중
-            </span>
-          )}
-          {phase === "thinking" && (
-            <span className="text-xs text-[#ff4757] flex items-center gap-1.5 font-kr">
-              <Timer className="w-3.5 h-3.5" />
-              THINK…
-            </span>
-          )}
-          {phase === "answering" && (
-            <span className="text-xs text-[#34d399] flex items-center gap-1.5 font-kr">
-              {useMic ? (
-                <Mic className="w-3.5 h-3.5" />
-              ) : (
-                <Keyboard className="w-3.5 h-3.5" />
-              )}
-              {useMic ? "ANSWER" : "TYPING MODE"}
-            </span>
-          )}
-          {phase === "reviewing" && (
-            <span className="text-xs text-[#c084fc] flex items-center gap-1.5 font-kr">
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              답변 검토 중…
-            </span>
-          )}
-        </div>
-
-        {/* Question card */}
-        <div className="pixel-box p-6 md:p-8">
-          <p className="font-pixel text-[10px] text-[#707070] mb-3">
-            INTERVIEWER
-          </p>
-          <p
-            key={q?.id}
-            className="font-kr text-xl md:text-2xl font-bold leading-snug animate-fade-in-up"
-          >
-            {q?.text}
-          </p>
-
-          {phase === "asking" && aiSpeaking && !interruptBanner && (
-            <button
-              onClick={handleInterrupt}
-              className="pixel-btn mt-6 inline-flex items-center gap-2 px-4 py-2 text-xs"
-            >
-              <Hand className="w-4 h-4 text-[#ffd700]" />
-              끊고 답하기
-            </button>
-          )}
-        </div>
-
-        {/* Thinking countdown (2 seconds, clean without sub-description) */}
-        {phase === "thinking" && (
+      {/* Game-style Star Delta Toast Popup */}
+      {starToast && (
+        <div
+          key={starToast.id}
+          className="fixed top-24 right-4 sm:right-8 z-40 pointer-events-none animate-fade-in-up"
+        >
           <div
-            className="border-2 bg-[#16213e] p-5 flex items-center gap-5 transition-all duration-500"
-            style={{
-              borderColor: timerBorder,
-              boxShadow: timerGlow,
-            }}
+            className={`px-4 py-2.5 border-2 shadow-[4px_4px_0px_#162047] flex items-center gap-2 ${
+              starToast.delta > 0
+                ? "border-[#34d399] bg-[#1e5953] text-[#6ee7b7]"
+                : "border-[#ff6b8b] bg-[#5c2749] text-[#ff9eb3] animate-interrupt-shake"
+            }`}
           >
-            <div
-              className="relative w-16 h-16 shrink-0 transition-transform duration-500"
-              style={{ transform: `scale(${timerScale})` }}
-            >
-              <svg className="w-16 h-16 -rotate-90" viewBox="0 0 36 36">
-                <circle
-                  cx="18"
-                  cy="18"
-                  r="15.5"
-                  fill="none"
-                  stroke="#0d1b3e"
-                  strokeWidth="3"
-                />
-                <circle
-                  cx="18"
-                  cy="18"
-                  r="15.5"
-                  fill="none"
-                  stroke={timerBorder}
-                  strokeWidth="3"
-                  strokeDasharray={`${(countdown / THINK_SECONDS) * 97.4} 97.4`}
-                  strokeLinecap="round"
-                  className="transition-all duration-1000 ease-linear"
-                />
-              </svg>
-              <span
-                className="absolute inset-0 flex items-center justify-center text-2xl font-pixel font-bold transition-colors duration-500"
-                style={{ color: timerBorder }}
-              >
-                {countdown}
-              </span>
-            </div>
-            <div>
-              <p className="font-kr font-bold text-lg text-[#ff8a93]">
-                {THINK_SECONDS}초간 생각할 시간.
-              </p>
-            </div>
+            <span className="font-pixel text-xs">
+              {starToast.delta > 0
+                ? `★ +${starToast.delta.toFixed(2)}점 추가!`
+                : `▼ ${starToast.delta.toFixed(2)}점 감점!`}
+            </span>
+            <span className="font-kr text-xs font-bold text-[#ffffff]">
+              {starToast.reason}
+            </span>
           </div>
+        </div>
+      )}
+
+      <main className="flex-1 max-w-6xl w-full mx-auto px-3 sm:px-6 py-3 sm:py-4 flex flex-col gap-3 relative z-10">
+        {phase === "loading" ? (
+          <div className="pixel-box p-12 flex-1 flex flex-col items-center justify-center gap-3">
+            <Loader2 className="w-9 h-9 animate-pixel-blink text-[#ffd700]" />
+            <p className="font-pixel text-sm text-[#ffd700]">INTERVIEW END</p>
+            <p className="font-kr text-sm text-[#dce7ff]">피드백 분석 중…</p>
+          </div>
+        ) : (
+          <PixelFirstPersonStage
+            interviewerId={interviewerId}
+            roleTitle={interviewerMeta.roleTitle}
+            expression={expression}
+            speaking={aiSpeaking}
+            listening={phase === "answering" && !interruptLocked}
+            interrupted={Boolean(interruptBanner) || interruptLocked}
+            bananaSlipped={Boolean(bananaBanner)}
+            phase={phase}
+            readyCountdown={readyCountdown}
+            questionText={q?.text ?? ""}
+            questionKey={q?.id ?? "q"}
+            difficultyLabel={difficultyLabel[q?.difficulty ?? "core"] ?? "핵심"}
+            difficultyColorClass={
+              difficultyColor[q?.difficulty ?? "core"] ??
+              "border-[#60a5fa] text-[#60a5fa]"
+            }
+            questionReason={q?.reason ?? null}
+            canInterruptAi={
+              phase === "asking" && aiSpeaking && !interruptBanner
+            }
+            onInterruptAi={handleInterrupt}
+            thinkCountdown={countdown}
+            thinkSeconds={THINK_SECONDS}
+            transcript={transcript}
+            interim={interim}
+            useMic={useMic}
+            hasStartedInput={hasStartedInput}
+            answerRemaining={answerRemaining}
+            answerTotalSec={answerTotalSec}
+            typingPulseKey={typingPulseKey}
+            keystrokeCount={keystrokeCount}
+            pixelSparks={pixelSparks}
+            interruptLocked={interruptLocked}
+            interruptBanner={interruptBanner}
+            bananaBanner={bananaBanner}
+            targetSchool={targetSchool}
+          />
         )}
 
-        {/* Reviewing indicator */}
-        {phase === "reviewing" && (
-          <div className="pixel-box p-6 flex items-center gap-4 animate-fade-in-up">
-            <Loader2 className="w-6 h-6 animate-spin text-[#c084fc]" />
-            <div>
-              <p className="font-kr text-sm font-bold text-[#e0e0e0]">
-                면접관이 방금 답변을 검토하고 있습니다…
-              </p>
-            </div>
-          </div>
-        )}
-
-        {/* Answering area */}
+        {/* Compact Bottom Input & Action Dock during answering */}
         {phase === "answering" && (
-          <div className="space-y-4 animate-fade-in-up">
-            {/* Live answering countdown timer */}
-            <div
-              className={`border-2 p-3.5 bg-[#16213e] transition-colors ${
-                answerUrgent
-                  ? "border-[#ff4757]"
-                  : answerWarn
-                    ? "border-[#ffd700]"
-                    : "border-[#333a56]"
-              }`}
-            >
-              <div className="flex items-center justify-between gap-2 mb-2">
-                <div className="flex items-center gap-2">
-                  <Timer
-                    className={`w-4 h-4 ${
-                      answerUrgent
-                        ? "text-[#ff4757] animate-pixel-blink"
-                        : answerWarn
-                          ? "text-[#ffd700]"
-                          : "text-[#34d399]"
-                    }`}
-                  />
-                  <span className="font-kr text-xs font-bold text-[#e0e0e0]">
-                    {hasStartedInput
-                      ? useMic
-                        ? "말하기 남은 시간"
-                        : "타자 답변 남은 시간"
-                      : "무응답 시 자동 넘김"}
-                  </span>
-                </div>
-                <span
-                  className={`font-pixel text-sm ${
-                    answerUrgent
-                      ? "text-[#ff4757]"
-                      : answerWarn
-                        ? "text-[#ffd700]"
-                        : "text-[#34d399]"
-                  }`}
-                >
-                  {answerRemaining}s
-                </span>
-              </div>
-              <div className="h-2.5 bg-[#0d1b3e] border border-[#333] overflow-hidden">
-                <div
-                  className={`h-full transition-all duration-1000 ease-linear ${
-                    answerUrgent
-                      ? "bg-[#ff4757]"
-                      : answerWarn
-                        ? "bg-[#ffd700]"
-                        : "bg-[#34d399]"
-                  }`}
-                  style={{ width: `${answerPct}%` }}
+          <div className="pixel-box p-3 sm:p-4 space-y-2.5 animate-fade-in-up">
+            <div className="flex flex-col md:flex-row gap-2.5 items-stretch md:items-center">
+              <div className="flex-1 relative">
+                <input
+                  value={transcript}
+                  disabled={interruptLocked}
+                  onChange={(e) => {
+                    if (interruptLocked) return;
+                    const val = e.target.value;
+                    setTranscript(val);
+                    transcriptRef.current = val;
+                    if (val.trim().length > 0) {
+                      markInputActivity();
+                    }
+                    playTick();
+                    setTypingPulseKey((k) => k + 1);
+                    setKeystrokeCount((c) => c + 1);
+                    spawnPixelSparks();
+                    scheduleInterruptCheck(val);
+                  }}
+                  onKeyDown={(e) => {
+                    if (interruptLocked) return;
+                    if (
+                      e.key === "Enter" &&
+                      !e.shiftKey &&
+                      !e.nativeEvent.isComposing
+                    ) {
+                      e.preventDefault();
+                      if (transcriptRef.current.trim().length > 0) {
+                        void handleSubmitAnswer();
+                      }
+                    }
+                  }}
+                  placeholder={
+                    interruptLocked
+                      ? "AI 면접관이 발언을 끊어 입력이 차단되었습니다."
+                      : useMic
+                        ? "마이크로 말하거나 여기에 키보드로 입력해 주세요… (Enter 완료)"
+                        : "여기에 답변을 키보드로 입력하세요… (Enter 완료)"
+                  }
+                  className="pixel-input w-full px-3.5 py-2.5 font-kr text-sm disabled:opacity-50 disabled:cursor-not-allowed"
                 />
               </div>
-            </div>
 
-            <div className="pixel-box p-5 relative overflow-hidden">
-              <div className="flex items-center justify-between mb-3 gap-2 flex-wrap">
-                <div className="flex items-center gap-2">
-                  {useMic ? (
-                    <Mic
-                      className={`w-4 h-4 ${listening ? "text-[#ffd700]" : "text-[#707070]"}`}
-                    />
-                  ) : (
-                    <MicOff className="w-4 h-4 text-[#ffd700]" />
-                  )}
-                  <span className="font-kr text-sm font-medium">
-                    {useMic ? "음성 답변" : "키보드 타이핑 답변"}
-                  </span>
-                  {useMic && listening && (
-                    <span className="relative flex h-2 w-2 ml-1">
-                      <span className="animate-pulse-ring absolute inline-flex h-full w-full bg-[#ffd700]" />
-                      <span className="relative inline-flex h-2 w-2 bg-[#ffd700]" />
-                    </span>
-                  )}
-                </div>
-
-                {/* 8-bit Pixel Keystroke LED Meter */}
-                <div className="flex items-center gap-2">
-                  <span className="font-pixel text-[10px] text-[#34d399]">
-                    KEY {transcript.length}
-                  </span>
-                  <div className="flex items-center gap-0.5" aria-hidden="true">
-                    {Array.from({ length: 10 }).map((_, i) => {
-                      const on = i < ledActiveCount;
-                      const color =
-                        i >= 8
-                          ? "bg-[#ffd700] border-[#fff099]"
-                          : i >= 5
-                            ? "bg-[#60a5fa] border-[#93c5fd]"
-                            : "bg-[#34d399] border-[#6ee7b7]";
-                      return (
-                        <span
-                          key={i}
-                          className={`w-2 h-2.5 border ${
-                            on ? color : "bg-[#0d1b3e] border-[#333a56]"
-                          }`}
-                        />
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-
-              {/* transcript display with pixel scanlines & stepped keystroke flash */}
-              <div className="relative">
-                <div
-                  key={
-                    typingPulseKey > 0 ? `pulse-${typingPulseKey % 2}` : "idle"
-                  }
-                  className={`min-h-[120px] border-2 border-[#333a56] bg-[#0d1b3e] pixel-scanlines p-4 font-kr text-[#e0e0e0] leading-relaxed relative ${
-                    typingPulseKey > 0 ? "animate-key-flash" : ""
-                  }`}
-                >
-                  {/* Pixel corner accents */}
-                  <span className="pointer-events-none absolute top-0 left-0 w-1.5 h-1.5 bg-[#ffd700]" />
-                  <span className="pointer-events-none absolute top-0 right-0 w-1.5 h-1.5 bg-[#ffd700]" />
-                  <span className="pointer-events-none absolute bottom-0 left-0 w-1.5 h-1.5 bg-[#ffd700]" />
-                  <span className="pointer-events-none absolute bottom-0 right-0 w-1.5 h-1.5 bg-[#ffd700]" />
-
-                  {transcript || interim ? (
-                    <p className="whitespace-pre-wrap">
-                      {transcript}
-                      {interim && (
-                        <span className="text-[#909090]">
-                          {transcript ? " " : ""}
-                          {interim}
-                        </span>
-                      )}
-                      <span className="animate-blink text-[#ffd700]">▌</span>
-                    </p>
-                  ) : (
-                    <p className="text-[#606060]">
-                      {useMic
-                        ? listening
-                          ? "말씀하세요… (말을 마치면 아래 [답변 완료]를 눌러 넘어가세요)"
-                          : "마이크를 준비하고 있습니다…"
-                        : "아래 입력칸에 답변을 타자로 작성하세요. (다 쓰면 Enter 또는 [답변 완료])"}
-                    </p>
-                  )}
-                </div>
-
-                {/* Stepped pixel particle bursts on keystroke */}
-                <div className="pointer-events-none absolute inset-0 overflow-visible">
-                  {pixelSparks.map((s) => (
-                    <span
-                      key={s.id}
-                      className="absolute animate-pixel-spark"
-                      style={
-                        {
-                          left: `${s.leftPct}%`,
-                          top: `${s.topPct}%`,
-                          width: `${s.size}px`,
-                          height: `${s.size}px`,
-                          backgroundColor: s.color,
-                          boxShadow: `0 0 0 1px #0a0a18`,
-                          "--px-dx": `${s.dx}px`,
-                          "--px-dy": `${s.dy}px`,
-                        } as React.CSSProperties
-                      }
-                    />
-                  ))}
-                </div>
-              </div>
-
-              {/* keyboard input */}
-              <textarea
-                value={transcript}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setTranscript(val);
-                  transcriptRef.current = val;
-                  if (val.trim().length > 0) {
-                    markInputActivity();
-                  }
-                  playTick();
-                  setTypingPulseKey((k) => k + 1);
-                  setKeystrokeCount((c) => c + 1);
-                  spawnPixelSparks();
-                  scheduleInterruptCheck(val);
-                }}
-                onKeyDown={(e) => {
-                  if (
-                    e.key === "Enter" &&
-                    !e.shiftKey &&
-                    !e.nativeEvent.isComposing
-                  ) {
-                    e.preventDefault();
-                    if (transcriptRef.current.trim().length > 0) {
-                      void handleSubmitAnswer();
-                    }
-                  }
-                }}
-                placeholder={
-                  useMic
-                    ? "마이크가 없거나 인식이 어려우면 여기에 직접 적어주세요. (Enter 완료)"
-                    : "여기에 답변을 입력하세요… (Enter 완료 · Shift+Enter 줄바꿈)"
-                }
-                rows={3}
-                className="pixel-input mt-3 w-full p-3 font-kr text-sm resize-y scrollbar-thin"
-              />
-
-              <div className="mt-4 flex flex-wrap items-center gap-3">
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
                 <button
                   onClick={() => void handleSubmitAnswer()}
-                  className="pixel-btn-primary px-5 py-2.5 text-xs"
+                  disabled={interruptLocked}
+                  className="pixel-btn-primary px-4 py-2.5 text-xs"
                 >
                   답변 완료 →
                 </button>
                 <button
                   onClick={handleSkip}
-                  className="pixel-btn px-4 py-2.5 text-xs flex items-center gap-2"
+                  className="pixel-btn px-3.5 py-2.5 text-xs flex items-center gap-1.5"
                 >
-                  <SkipForward className="w-4 h-4" />
+                  <SkipForward className="w-3.5 h-3.5" />
                   넘어가기
                 </button>
                 {useMic && (
                   <button
                     onClick={() => {
+                      if (interruptLocked) return;
                       playClick();
                       if (listening) stopListening();
                       else startListening();
                     }}
-                    className="pixel-btn px-4 py-2.5 text-xs flex items-center gap-2"
+                    disabled={interruptLocked}
+                    className="pixel-btn px-3.5 py-2.5 text-xs flex items-center gap-1.5 disabled:opacity-50"
                   >
                     {listening ? (
                       <>
-                        <Square className="w-4 h-4 text-[#ff4757]" />
+                        <Square className="w-3.5 h-3.5 text-[#ff6b8b]" />
                         마이크 중지
                       </>
                     ) : (
                       <>
-                        <Mic className="w-4 h-4 text-[#ffd700]" />
+                        <Mic className="w-3.5 h-3.5 text-[#ffd700]" />
                         마이크 다시
                       </>
                     )}
@@ -1486,45 +1626,40 @@ export default function InterviewScreen({
         )}
 
         {error && (
-          <div className="border-2 border-[#ffd700] bg-[#ffd700]/10 text-[#ffd700] px-4 py-3 text-sm flex items-center gap-2 font-kr">
+          <div className="border-2 border-[#ffd700] bg-[#24366b] text-[#ffd700] px-4 py-2.5 text-sm flex items-center gap-2 font-kr">
             <AlertTriangle className="w-4 h-4 shrink-0" />
             {error}
           </div>
         )}
 
-        {phase === "loading" && (
-          <div className="pixel-box p-10 flex flex-col items-center gap-3">
-            <Loader2 className="w-8 h-8 animate-pixel-blink text-[#ffd700]" />
-            <p className="font-pixel text-sm text-[#ffd700]">INTERVIEW END</p>
-            <p className="font-kr text-sm text-[#a0a0a0]">피드백 분석 중…</p>
-          </div>
-        )}
-
-        {turns.length > 0 && (
+        {turns.length > 0 && phase !== "loading" && (
           <details className="pixel-box">
             <summary
               onClick={() => playClick()}
-              className="cursor-pointer px-5 py-3 text-sm text-[#a0a0a0] select-none font-kr"
+              className="cursor-pointer px-4 py-2.5 text-xs text-[#dce7ff] select-none font-kr font-bold"
             >
-              답변 기록 ({turns.length})
+              이전 답변 기록 보기 ({turns.length})
             </summary>
-            <div className="px-5 pb-5 space-y-3">
+            <div className="px-4 pb-4 space-y-2.5">
               {turns.map((t, i) => (
-                <div key={i} className="border-l-2 border-[#444] pl-3 py-1">
-                  <p className="text-xs text-[#707070] mb-0.5 font-kr">
+                <div
+                  key={i}
+                  className="border-2 border-[#7d98e0]/60 bg-[#24366b] px-3 py-2"
+                >
+                  <p className="text-xs text-[#b8ccff] mb-0.5 font-kr">
                     Q{i + 1}. {difficultyLabel[t.difficulty] ?? t.difficulty}
                     {t.skipped && (
-                      <span className="text-[#ff4757] ml-2">· 넘어감</span>
+                      <span className="text-[#ff9eb3] ml-2">· 넘어감</span>
                     )}
                     {t.interruptedByAi && (
-                      <span className="text-[#ff8a93] ml-2">· 면접관 개입</span>
+                      <span className="text-[#ff9eb3] ml-2">· 면접관 개입</span>
                     )}
                     {t.interrupted && !t.interruptedByAi && (
                       <span className="text-[#ffd700] ml-2">· 중단됨</span>
                     )}
                   </p>
-                  <p className="font-kr text-sm text-[#c0c0c0]">{t.question}</p>
-                  <p className="font-kr text-sm text-[#909090] mt-1">
+                  <p className="font-kr text-sm text-[#ffffff]">{t.question}</p>
+                  <p className="font-kr text-sm text-[#dce7ff] mt-1">
                     → {t.transcript || "(답변 없음)"}
                   </p>
                 </div>

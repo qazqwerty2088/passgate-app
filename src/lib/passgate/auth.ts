@@ -2,6 +2,13 @@
  * Local account & guest session storage (browser-side, no external auth server required).
  */
 
+import {
+  applyUserBackgroundTheme,
+  disconnectSocialSocket,
+  setSocialToken,
+  socialAuthRequest,
+} from "@/lib/passgate/socialClient";
+
 export type AppUser = {
   id: string;
   username: string | null;
@@ -126,9 +133,73 @@ export function signInLocal(
 export function signInGuest(): AppUser {
   const user: AppUser = { id: "guest", username: null, isGuest: true };
   saveSession(null);
+  setSocialToken(null);
+  applyUserBackgroundTheme("arcade_indigo");
   return user;
 }
 
 export function signOutLocal() {
   saveSession(null);
+  setSocialToken(null);
+  disconnectSocialSocket();
+  applyUserBackgroundTheme("arcade_indigo");
+}
+
+export async function signUpAccount(
+  username: string,
+  password: string,
+): Promise<{ ok: true; user: AppUser } | { ok: false; error: string }> {
+  const clean = username.trim().toLowerCase();
+  const serverRes = await socialAuthRequest({
+    username: clean,
+    password,
+    mode: "signup",
+  });
+  if (!serverRes.ok) {
+    return { ok: false, error: serverRes.error };
+  }
+  const user: AppUser = {
+    id: `u_${clean}`,
+    username: serverRes.state.profile.username,
+    isGuest: false,
+  };
+  saveSession(user);
+  return { ok: true, user };
+}
+
+export async function signInAccount(
+  username: string,
+  password: string,
+): Promise<{ ok: true; user: AppUser } | { ok: false; error: string }> {
+  const clean = username.trim().toLowerCase();
+  const serverRes = await socialAuthRequest({
+    username: clean,
+    password,
+    mode: "signin",
+  });
+  if (serverRes.ok) {
+    const user: AppUser = {
+      id: `u_${clean}`,
+      username: serverRes.state.profile.username,
+      isGuest: false,
+    };
+    saveSession(user);
+    return { ok: true, user };
+  }
+  // Smooth migration if user had a legacy browser-local account before server persistence
+  const localCheck = signInLocal(clean, password);
+  if (localCheck.ok && localCheck.user.username) {
+    await socialAuthRequest({
+      username: localCheck.user.username,
+      password,
+      mode: "sync",
+    });
+    return localCheck;
+  }
+  return { ok: false, error: serverRes.error };
+}
+
+export async function syncSessionWithServer(user: AppUser | null) {
+  if (!user || user.isGuest || !user.username) return;
+  await socialAuthRequest({ username: user.username, mode: "sync" });
 }
