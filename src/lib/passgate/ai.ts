@@ -10,11 +10,12 @@ import {
   generateResumeQuestions,
 } from "@/lib/passgate/localAi";
 import {
-  aiFeedback,
-  aiFollowUp,
-  aiInterruptCheck,
-  aiQuestions,
-} from "@/lib/interview.functions";
+  browserFeedback,
+  browserFollowUp,
+  browserGenerateQuestions,
+  browserInterruptCheck,
+  hasStoredApiKey,
+} from "@/lib/passgate/geminiClient";
 
 export type GenerateQuestionsResult = {
   questions: InterviewQuestion[];
@@ -26,13 +27,16 @@ export async function generateQuestions(
   resume: string,
   count = 7,
 ): Promise<GenerateQuestionsResult> {
-  try {
-    const r = await aiQuestions({
-      data: { level, resume: resume.slice(0, 8000), count },
-    });
-    if (r.questions.length > 0) return { questions: r.questions, source: "ai" };
-  } catch {
-    /* fall back */
+  if (hasStoredApiKey()) {
+    try {
+      const qs = await browserGenerateQuestions(level, resume, count);
+      if (qs.length > 0) return { questions: qs, source: "ai" };
+    } catch (e) {
+      console.warn(
+        "Gemini question generation failed, falling back to local:",
+        e,
+      );
+    }
   }
   return {
     questions: generateResumeQuestions(level, resume, count),
@@ -53,25 +57,18 @@ export async function evaluateMidAnswerInterrupt(args: {
   partialAnswer: string;
   resume: string;
 }): Promise<InterruptEvaluation> {
-  try {
-    const r = await aiInterruptCheck({
-      data: {
+  if (hasStoredApiKey()) {
+    try {
+      return await browserInterruptCheck({
         level: args.level,
         question: args.question.slice(0, 400),
         difficulty: args.difficulty,
         partialAnswer: args.partialAnswer.slice(0, 2000),
         resume: args.resume.slice(0, 8000),
-      },
-    });
-    if (r.error !== "unavailable") {
-      return {
-        shouldInterrupt: r.shouldInterrupt,
-        cutLine: r.cutLine,
-        followUpQuestion: r.followUpQuestion,
-      };
+      });
+    } catch (e) {
+      console.warn("Gemini interrupt check failed, falling back to local:", e);
     }
-  } catch {
-    /* fall back */
   }
   return evaluateLocalInterrupt({
     question: args.question,
@@ -89,17 +86,15 @@ export async function generateFollowUp(args: {
   difficulty: InterviewQuestion["difficulty"];
   turnIndex: number;
 }): Promise<InterviewQuestion | null> {
-  try {
-    const r = await aiFollowUp({
-      data: {
+  if (hasStoredApiKey()) {
+    try {
+      const r = await browserFollowUp({
         level: args.level,
         question: args.question.slice(0, 400),
         difficulty: args.difficulty,
         answer: args.answer.slice(0, 4000),
         resume: args.resume.slice(0, 8000),
-      },
-    });
-    if (r.error !== "unavailable") {
+      });
       if (!r.shouldFollowUp || !r.text) return null;
       return {
         id: `fu-${Date.now()}`,
@@ -107,9 +102,9 @@ export async function generateFollowUp(args: {
         reason: r.reason || "followup",
         text: r.text,
       };
+    } catch (e) {
+      console.warn("Gemini follow-up failed, falling back to local:", e);
     }
-  } catch {
-    /* fall back */
   }
   return localFollowUp(args);
 }
@@ -131,16 +126,12 @@ export async function generateFeedback(
   useAi = true,
 ): Promise<FeedbackResult> {
   const local = generateLocalFeedback({ level, resume, turns });
-  if (!useAi) return { feedback: local, source: "local" };
+  if (!useAi || !hasStoredApiKey()) return { feedback: local, source: "local" };
   try {
-    const r = await aiFeedback({ data: { level, turns } });
-    if (r.feedback)
-      return {
-        feedback: JSON.parse(r.feedback) as FeedbackSummary,
-        source: "ai",
-      };
-  } catch {
-    /* fall back */
+    const fb = await browserFeedback({ level, turns });
+    return { feedback: fb, source: "ai" };
+  } catch (e) {
+    console.warn("Gemini feedback failed, falling back to local:", e);
   }
   return { feedback: local, source: "local" };
 }

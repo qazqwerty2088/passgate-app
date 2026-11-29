@@ -11,11 +11,24 @@ import {
   Loader2,
   LogOut,
   Lock,
+  KeyRound,
+  Eye,
+  EyeOff,
+  Trash2,
 } from "lucide-react";
 import { LEVELS, type InterviewLevel } from "@/lib/passgate/types";
 import { extractPdfText } from "@/lib/passgate/pdf";
-import { sttSupported, ttsSupported } from "@/lib/passgate/speech";
+import {
+  resetVoiceCache,
+  sttSupported,
+  ttsSupported,
+} from "@/lib/passgate/speech";
 import { playClick, playConfirm } from "@/lib/passgate/sfx";
+import {
+  clearStoredApiKey,
+  getStoredApiKey,
+  setStoredApiKey,
+} from "@/lib/passgate/geminiClient";
 
 type Props = {
   onStart: (level: InterviewLevel, resume: string, useMic: boolean) => void;
@@ -38,10 +51,51 @@ export default function SetupScreen({
   const [useMic, setUseMic] = useState(true);
   const [dragOver, setDragOver] = useState(false);
   const [agreed, setAgreed] = useState(false);
+
+  // Browser-stored Gemini API key state
+  const [apiKeyInput, setApiKeyInput] = useState(() => getStoredApiKey());
+  const [savedKeyActive, setSavedKeyActive] = useState(() =>
+    Boolean(getStoredApiKey()),
+  );
+  const [showKey, setShowKey] = useState(false);
+  const [keyStatusMsg, setKeyStatusMsg] = useState<string | null>(null);
+
   const inputRef = useRef<HTMLInputElement>(null);
 
   const micOk = sttSupported();
   const ttsOk = ttsSupported();
+
+  const handleSaveApiKey = () => {
+    const clean = apiKeyInput.trim();
+    if (!clean) {
+      playClick();
+      clearStoredApiKey();
+      resetVoiceCache();
+      setSavedKeyActive(false);
+      setKeyStatusMsg(
+        "API 키를 비웠습니다. 브라우저 기본 음성과 로컬 엔진으로 작동합니다.",
+      );
+      return;
+    }
+    playConfirm();
+    setStoredApiKey(clean);
+    resetVoiceCache();
+    setSavedKeyActive(true);
+    setKeyStatusMsg(
+      "브라우저 localStorage에 저장되었습니다. Gemini AI 면접관과 음성이 활성화됩니다.",
+    );
+  };
+
+  const handleClearApiKey = () => {
+    playClick();
+    setApiKeyInput("");
+    clearStoredApiKey();
+    resetVoiceCache();
+    setSavedKeyActive(false);
+    setKeyStatusMsg(
+      "저장된 API 키를 삭제했습니다. 브라우저 기본 음성으로 작동합니다.",
+    );
+  };
 
   const handleFile = useCallback(async (file: File) => {
     setError(null);
@@ -148,6 +202,86 @@ export default function SetupScreen({
             </div>
           </div>
         )}
+
+        {/* Gemini API Key input (saved in browser localStorage) */}
+        <section className="space-y-3">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2">
+              <KeyRound className="w-4 h-4 text-[#ffd700]" />
+              <h3 className="font-kr text-base font-bold">
+                Gemini API 키 설정 (선택)
+              </h3>
+            </div>
+            <span
+              className={`pixel-tag ${
+                savedKeyActive
+                  ? "border-[#34d399] text-[#34d399]"
+                  : "border-[#707070] text-[#a0a0a0]"
+              }`}
+            >
+              {savedKeyActive ? "GEMINI AI ON" : "LOCAL + BROWSER TTS"}
+            </span>
+          </div>
+          <div className="pixel-box p-4 space-y-3">
+            <p className="font-kr text-xs text-[#a0a0a0] leading-relaxed">
+              정적 호스팅 환경에서 브라우저가 직접 Gemini API를 호출하려면
+              본인의 API 키를 입력하세요. 입력한 키는 서버로 전송되지 않고 현재
+              브라우저의 <code className="text-[#ffd700]">localStorage</code>
+              에만 저장됩니다. 비워두면 브라우저 기본 음성과 로컬 분석 엔진으로
+              작동합니다.
+            </p>
+            <div className="flex flex-col sm:flex-row gap-2">
+              <div className="relative flex-1">
+                <input
+                  type={showKey ? "text" : "password"}
+                  value={apiKeyInput}
+                  onChange={(e) => {
+                    setApiKeyInput(e.target.value);
+                    setKeyStatusMsg(null);
+                  }}
+                  placeholder="Gemini API Key 입력 (예: AIza...)"
+                  className="pixel-input w-full px-3 py-2 pr-10 font-kr text-sm"
+                  autoComplete="off"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    playClick();
+                    setShowKey((s) => !s);
+                  }}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#909090] hover:text-[#e0e0e0]"
+                  title={showKey ? "숨기기" : "보기"}
+                >
+                  {showKey ? (
+                    <EyeOff className="w-4 h-4" />
+                  ) : (
+                    <Eye className="w-4 h-4" />
+                  )}
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={handleSaveApiKey}
+                className="pixel-btn-primary px-4 py-2 text-xs shrink-0"
+              >
+                저장
+              </button>
+              {savedKeyActive && (
+                <button
+                  type="button"
+                  onClick={handleClearApiKey}
+                  className="pixel-btn px-3 py-2 text-xs flex items-center justify-center gap-1 shrink-0 text-[#ff8a93]"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  삭제
+                </button>
+              )}
+            </div>
+            {keyStatusMsg && (
+              <p className="font-kr text-xs text-[#ffd700]">{keyStatusMsg}</p>
+            )}
+          </div>
+        </section>
 
         <section className="space-y-3">
           <StepLabel n={1} title="면접 단계 선택" />
@@ -340,7 +474,7 @@ export default function SetupScreen({
               <li>이용 목적: 맞춤 면접 질문 생성, 꼬리질문, 답변 피드백</li>
               <li>
                 보관 기간: 면접 세션이 종료되면 자기소개서와 답변 기록은 별도
-                DB에 저장하지 않고 즉시 파기됩니다.
+                저장 없이 즉시 파기됩니다.
               </li>
               <li>
                 동의하지 않을 수 있지만, 동의하지 않으면 면접을 시작할 수

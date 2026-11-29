@@ -1,4 +1,3 @@
-import { createFileRoute } from "@tanstack/react-router";
 import { useCallback, useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
 import LoginScreen from "@/components/passgate/LoginScreen";
@@ -19,33 +18,10 @@ import {
   type AppUser,
 } from "@/lib/passgate/auth";
 
-export const Route = createFileRoute("/")({
-  ssr: false,
-  head: () => ({
-    meta: [
-      { title: "passgate · 입시 면접 연습" },
-      {
-        name: "description",
-        content:
-          "자기소개서 기반 맞춤 질문으로 고입·대입 면접을 실전처럼 연습하세요.",
-      },
-      { property: "og:title", content: "passgate · 입시 면접 연습" },
-      {
-        property: "og:description",
-        content:
-          "자기소개서 기반 맞춤 질문으로 고입·대입 면접을 실전처럼 연습하세요.",
-      },
-      { property: "og:type", content: "website" },
-      { name: "twitter:card", content: "summary_large_image" },
-    ],
-  }),
-  component: Index,
-});
-
 type AuthState = "checking" | "unauthed" | "authed" | "guest";
 type Phase = "setup" | "loading-questions" | "interview" | "feedback";
 
-function Index() {
+export default function App() {
   const [authState, setAuthState] = useState<AuthState>("checking");
   const [user, setUser] = useState<AppUser | null>(null);
   const [phase, setPhase] = useState<Phase>("setup");

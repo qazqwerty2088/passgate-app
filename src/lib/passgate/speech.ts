@@ -1,7 +1,11 @@
-import { interviewerVoice } from "@/lib/interview.functions";
+import {
+  browserSynthesizeSpeech,
+  hasStoredApiKey,
+} from "@/lib/passgate/geminiClient";
+
 /**
- * Speech synthesis (Gemini TTS with immediate browser SpeechSynthesis fallback when no API key)
- * and Speech Recognition (browser Web Speech API).
+ * Speech synthesis (Browser-side Gemini TTS when API key is saved in localStorage,
+ * with immediate browser SpeechSynthesis fallback) and Web Speech Recognition.
  */
 
 export function pickKoreanVoice(): SpeechSynthesisVoice | null {
@@ -31,8 +35,16 @@ export type SpeakOpts = {
 
 let cachedVoice: SpeechSynthesisVoice | null = null;
 let warmed = false;
-let serverVoiceUnavailable = false;
+let geminiVoiceFailed = false;
 let browserUtteranceTimer: number | null = null;
+
+const voiceCache = new Map<string, Promise<string | null>>();
+let currentAudio: HTMLAudioElement | null = null;
+
+export function resetVoiceCache() {
+  geminiVoiceFailed = false;
+  voiceCache.clear();
+}
 
 export function warmVoices() {
   if (warmed || !ttsSupported()) return;
@@ -46,29 +58,25 @@ export function warmVoices() {
   }
 }
 
-const voiceCache = new Map<string, Promise<string | null>>();
-let currentAudio: HTMLAudioElement | null = null;
-
-/** Fetch Gemini TTS audio (cached). Immediately returns null if server has no API key. */
+/** Fetch Gemini TTS audio in browser (cached). Resolves to null if no API key. */
 export function preloadVoice(text: string): Promise<string | null> {
-  if (serverVoiceUnavailable) return Promise.resolve(null);
+  if (!hasStoredApiKey() || geminiVoiceFailed) return Promise.resolve(null);
   const key = text.trim();
   if (!key) return Promise.resolve(null);
   let p = voiceCache.get(key);
   if (!p) {
-    p = interviewerVoice({ data: { text: key.slice(0, 500) } })
+    p = browserSynthesizeSpeech(key.slice(0, 500))
       .then((r) => {
-        if (r.error === "unavailable") {
-          serverVoiceUnavailable = true;
-          return null;
-        }
-        if (!r.audio) return null;
+        if (!r || !r.audio) return null;
         const bytes = Uint8Array.from(atob(r.audio), (c) => c.charCodeAt(0));
         return URL.createObjectURL(
           new Blob([bytes], { type: r.mime || "audio/wav" }),
         );
       })
-      .catch(() => null);
+      .catch(() => {
+        geminiVoiceFailed = true;
+        return null;
+      });
     voiceCache.set(key, p);
   }
   return p;
@@ -116,7 +124,6 @@ function browserSpeak(
   u.onend = () => done(false);
   u.onerror = (e) => done(true, e as SpeechSynthesisErrorEvent);
 
-  // Safety guard in case browser speechSynthesis stalls without firing onend
   const maxWaitMs = Math.min(18000, Math.max(3500, text.length * 140));
   browserUtteranceTimer = window.setTimeout(() => done(false), maxWaitMs);
 
@@ -143,7 +150,7 @@ export function speak(text: string, opts: SpeakOpts = {}) {
     else opts.onEnd?.();
   };
 
-  if (serverVoiceUnavailable) {
+  if (!hasStoredApiKey() || geminiVoiceFailed) {
     playBrowserOrEnd();
     return {
       cancel: () => {
