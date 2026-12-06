@@ -4,6 +4,11 @@
  * activity / value / academic / conflict / leadership themes, and scores
  * answer quality by length, structure, and keyword coverage.
  */
+import {
+  analyzeTextQuality,
+  isGibberishToken,
+  type TextQualityReport,
+} from "./textQuality.ts";
 
 // ---------- Stopwords & filler ----------
 const STOPWORDS = new Set([
@@ -673,8 +678,15 @@ export function tokenize(text: string): string[] {
     .filter(Boolean);
   const stems: string[] = [];
   for (const w of raw) {
+    if (isGibberishToken(w)) continue;
     const s = stemize(w);
-    if (s.length >= 2 && !STOPWORDS.has(s) && !STOPWORDS.has(w)) {
+    if (
+      s.length >= 2 &&
+      !STOPWORDS.has(s) &&
+      !STOPWORDS.has(w) &&
+      !isGibberishToken(s) &&
+      !/[ㄱ-ㅎㅏ-ㅣ]/.test(s)
+    ) {
       stems.push(s);
     }
   }
@@ -694,6 +706,7 @@ export type Analysis = {
   themes: Theme[];
   majorHints: string[];
   sentences: string[];
+  quality: TextQualityReport;
   stats: {
     charCount: number;
     sentenceCount: number;
@@ -763,11 +776,14 @@ export function analyzeText(text: string): Analysis {
     }
   }
 
+  const quality = analyzeTextQuality(clean);
+
   return {
     keywords,
     themes,
     majorHints,
     sentences,
+    quality,
     stats: {
       charCount: clean.replace(/\s/g, "").length,
       sentenceCount: sentences.length,
@@ -804,6 +820,20 @@ export function scoreAnswer(
   const issues: string[] = [];
   const clean = answer.replace(/\s+/g, " ").trim();
   const charCount = clean.replace(/\s/g, "").length;
+  const quality = analyzeTextQuality(clean);
+  if (quality.isGibberish) {
+    return {
+      content: 8,
+      clarity: 10,
+      attitude: 12,
+      total: 10,
+      keywords: ["무의미한 입력"],
+      issues: [
+        quality.reason ||
+          "문장이 아닌 무의미한 문자열(키보드 연타 등)이 입력되었습니다.",
+      ],
+    };
+  }
   const answerStems = new Set(tokenize(clean));
   const questionStems = new Set(tokenize(question));
 

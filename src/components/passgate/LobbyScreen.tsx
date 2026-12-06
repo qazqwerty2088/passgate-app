@@ -1,1621 +1,1654 @@
-import type React from "react";
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
+  ArrowRight,
   Check,
-  CheckCircle2,
   ChevronDown,
   ChevronUp,
-  Coins,
-  Crown,
-  Gamepad2,
-  Gift,
+  Copy,
+  GraduationCap,
   HelpCircle,
-  Home,
-  Lock,
+  History,
+  LineChart as LineChartIcon,
+  Loader2,
   LogOut,
-  Mic,
-  Play,
-  RefreshCw,
-  Shield,
-  ShoppingBag,
-  Sparkles,
-  Timer,
-  Trophy,
-  Zap,
+  Mail,
+  MapPin,
+  School,
+  Search,
 } from "lucide-react";
+import type {
+  InterviewerId,
+  InterviewHistoryEntry,
+  InterviewLevel,
+  PlayerSelfState,
+  PreselectedSchool,
+} from "@/lib/passgate/types";
+import { INTERVIEWER_CATALOG, isDevAccount } from "@/lib/passgate/cosmetics";
 import {
-  AVATAR_CATALOG,
-  BACKGROUND_CATALOG,
-  BADGE_CATALOG,
-  EASTER_BANANA_ITEM,
-  INTERVIEWER_CATALOG,
-  SHOP_CATALOG,
-  getAdmissionGrade,
-  getBackgroundMeta,
-  getBadgeMeta,
-  xpNeededForLevel,
-} from "@/lib/passgate/cosmetics";
+  getSchoolRegion,
+  SCHOOL_REGIONS,
+  searchSchoolDirectory,
+  type SchoolDirectoryItem,
+  type SchoolRegion,
+} from "@/lib/passgate/schoolKnowledge";
+import { searchSchoolsOnline } from "@/lib/passgate/ai";
+import { INQUIRY_EMAIL } from "@/lib/passgate/settings";
 import {
-  buyShopItemApi,
-  claimDailyQuestApi,
+  deleteInterviewHistoryApi,
+  fetchInterviewHistoryApi,
   fetchSelfState,
-  fetchWeeklyLeagueApi,
   getCachedSelfState,
-  recordMiniGameApi,
-  saveCosmeticsApi,
   subscribeSocialEvents,
 } from "@/lib/passgate/socialClient";
 import {
-  playClearFanfare,
-  playClick,
-  playCoin,
-  playConfirm,
-  playCountdownBeep,
-  playLevelUp,
-  playStarDown,
-  playStarUp,
-} from "@/lib/passgate/sfx";
-import type {
-  InterviewerId,
-  PlayerSelfState,
-  WeeklyLeagueInfo,
-} from "@/lib/passgate/types";
+  deleteLocalHistoryEntry,
+  loadLocalHistory,
+  mergeHistoryLists,
+  writeLocalHistory,
+} from "@/lib/passgate/historyStore";
 import {
-  PixelAvatarById,
-  PixelBanana,
-  PixelCharacter,
-  PixelDeskInterviewScene,
-  PixelTrophy,
-} from "@/components/passgate/PixelSprites";
-import { ApiKeyHeaderButton } from "@/components/passgate/ApiKeySettingsModal";
-import { SocialHubHeaderButton } from "@/components/passgate/SocialHubModal";
+  HIGH_SCHOOL_TYPES,
+  UNIVERSITY_TYPES,
+} from "@/lib/passgate/schoolTypesGuide";
+import { SettingsHeaderButton } from "@/components/passgate/SettingsModal";
+import CreditStatusBadge from "@/components/passgate/CreditStatusBadge";
+import PassgateLogo from "@/components/passgate/PassgateLogo";
+import ThemeToggleButton from "@/components/passgate/ThemeToggleButton";
+import SchoolTypesPanel from "@/components/passgate/SchoolTypesPanel";
+import InterviewHistoryView from "@/components/passgate/InterviewHistoryView";
+import GrowthChartView from "@/components/passgate/GrowthChartView";
+import ScrollTutorialDock, {
+  type TutorialStepId,
+} from "@/components/passgate/ScrollTutorialDock";
+import { useScrollTutorial } from "@/hooks/useScrollTutorial";
 import {
-  PixelBurstLayer,
-  usePixelBurst,
-} from "@/components/passgate/PixelParticles";
+  normalizeSchoolText,
+  scoreSchoolMatch,
+} from "@/lib/passgate/schoolAbbrev";
 
-export type HubSection = "lobby" | "shop" | "minigame";
+const OVERVIEW_TUTORIAL_STEPS: readonly TutorialStepId[] = [
+  "criteria",
+  "compare",
+  "schools",
+  "flow",
+  "faq",
+];
 
-const TUTORIAL_STORAGE_KEY = "passgate_tutorial_v1";
-const BANANA_SPAWN_CHANCE = 0.25;
+export type DashboardSection =
+  "overview" | "types" | "schools" | "history" | "growth" | "guide";
 
 type Props = {
   isGuest: boolean;
   username: string | null;
+  credits?: number | null;
+  passExpiresAt?: number | null;
+  hasActivePass?: boolean;
+  dailyPassCount?: number | null;
+  dailyPassLimit?: number | null;
+  dailyPassRemaining?: number | null;
+  creditsLoading?: boolean;
+  isAdminUser?: boolean;
+  onOpenAdmin?: () => void;
+  onOpenPaymentModal?: () => void;
   selectedInterviewer: InterviewerId;
+  initialSection?: DashboardSection;
   onSelectInterviewer: (id: InterviewerId) => void;
-  onGoSetup: () => void;
+  onGoSetup: (preselectedSchool?: PreselectedSchool) => void;
   onSignOut: () => void;
 };
 
-// ---------------- Mini-Game 1: 두괄식 어휘 클리닉 ----------------
-type VocabQuestion = {
-  weakPhrase: string;
-  context: string;
-  options: string[];
-  answerIdx: number;
-  tip: string;
+const EVALUATION_CRITERIA = [
+  {
+    index: "01",
+    title: "결론부터 말하기",
+    summary:
+      "질문의 의도에 맞춰 첫 문장에서 핵심 판단이나 결론을 먼저 분명히 말합니다.",
+    example:
+      "“제가 가장 공들인 탐구는 교내 급식 잔반 데이터를 분석해 식단별 선호도를 모델링한 활동입니다.”",
+  },
+  {
+    index: "02",
+    title: "내가 한 일 구분하기",
+    summary:
+      "모둠이나 동아리 전체의 성과보다 본인이 직접 맡아 고민하고 처리한 지점을 꺼냅니다.",
+    example:
+      "“조원 세 명이 설문을 돌리는 동안, 저는 4주 치 잔반 무게 기록을 표로 정리해 오차 항목을 걸러냈습니다.”",
+  },
+  {
+    index: "03",
+    title: "막혔던 지점 설명하기",
+    summary:
+      "잘 풀린 결과보다 중간에 틀어졌던 원인, 포기하지 않고 바꾼 방법을 솔직히 짚습니다.",
+    example:
+      "“초반에는 일자별 편차가 커서 의미가 없었는데, 시험 기간과 우천 여부를 변수로 분리하니 규칙이 보였습니다.”",
+  },
+  {
+    index: "04",
+    title: "지원 학교와의 연결고리",
+    summary:
+      "학교의 실제 교육과정·전공 트랙이 왜 내 관심사 다음 단계와 맞는지 구체적으로 잇습니다.",
+    example:
+      "“이 학교의 데이터과학 심화 과목과 공동 실험실을 활용해 시계열 예측까지 확장해 보고 싶습니다.”",
+  },
+];
+
+type FaqCategory = "interview" | "account";
+
+type FaqItem = {
+  id: string;
+  category: FaqCategory;
+  categoryLabel: string;
+  question: string;
+  answer: string;
 };
 
-const VOCAB_QUESTIONS: VocabQuestion[] = [
+const FAQ_ITEMS: FaqItem[] = [
   {
-    weakPhrase: "“그냥 열심히 노력해서 잘 해결했습니다.”",
-    context: "동아리 프로젝트 기여도를 묻는 입학사정관 앞",
-    options: [
-      "“모두가 다 같이 힘내서 무사히 마쳤습니다.”",
-      "“실험 오류율 18%를 원인별로 분류해 2주 만에 4%로 낮췄습니다.”",
-      "“제가 정말 열정이 넘쳐서 밤늦게까지 남았습니다.”",
-      "“어쨌든 결과가 좋아서 다행이라고 생각합니다.”",
-    ],
-    answerIdx: 1,
-    tip: "‘열심히’ 대신 구체적 수치(18%→4%)와 기간(2주)으로 증명하세요!",
+    id: "faq-tip-structure",
+    category: "interview",
+    categoryLabel: "면접 팁",
+    question:
+      "압박 꼬리질문에 흔들리지 않고 좋은 평가를 받으려면 어떻게 답해야 하나요?",
+    answer:
+      "질문을 듣자마자 핵심 결론을 첫 문장에 먼저 말한 뒤(두괄식), 모둠 전체 성과가 아니라 내가 직접 고민하고 해결한 행동과 막혔던 지점을 구체적으로 설명해 주세요. 추상적인 표현이나 활동 나열만 이어가면 면접관이 즉시 짧은 꼬리질문으로 검증합니다.",
   },
   {
-    weakPhrase: "“친구들이랑 소통을 많이 하면서 성장했어요.”",
-    context: "팀 내 의견 충돌 해결 방식을 묻는 질문",
-    options: [
-      "“반대 측 근거 3가지를 표로 정리해 절충안을 먼저 제안했습니다.”",
-      "“서로 양보하면서 좋은 게 좋은 거라고 넘어갔습니다.”",
-      "“제가 리더니까 제 말대로 따라달라고 설득했습니다.”",
-      "“대화를 오래 하다 보니 자연스럽게 친해졌습니다.”",
-    ],
-    answerIdx: 0,
-    tip: "갈등 해결은 ‘근거 정리 → 절충안 제안’ 같은 구체적 행동으로 말해야 점수가 오릅니다.",
+    id: "faq-tip-timer",
+    category: "interview",
+    categoryLabel: "면접 팁",
+    question: "답변 시간 무제한 규칙과 5초 무응답 경고는 어떻게 작동하나요?",
+    answer:
+      "마이크로 조리 있게 말을 이어가거나 키보드로 유의미한 내용을 입력하는 동안에는 제한 시간 없이 충분히 답변할 수 있습니다. 반면 5초 이상 침묵하거나 ‘음…’, ‘어…’ 같은 망설임, 글자를 적었다 지우며 시간을 끄는 패턴이 감지되면 화면 테두리가 붉어지며 다음 질문으로 넘어갑니다.",
   },
   {
-    weakPhrase: "“이 분야에 관심이 많아서 책을 여러 권 읽었습니다.”",
-    context: "전공 적합성과 독서 탐구 깊이를 묻는 질문",
-    options: [
-      "“서점에 가서 베스트셀러를 위주로 찾아봤습니다.”",
-      "“제목이 멋있어서 끝까지 완독하는 데 의의를 뒀습니다.”",
-      "“『엔트로피』에서 접한 에너지 한계 개념을 교내 전력 절감 실험으로 직접 검증했습니다.”",
-      "“책 내용이 어려웠지만 어쨌든 많은 도움이 되었습니다.”",
-    ],
-    answerIdx: 2,
-    tip: "책 제목 + 핵심 개념 + 후속 탐구 활동까지 연결하는 두괄식 답변이 최고점입니다.",
+    id: "faq-tip-records",
+    category: "interview",
+    categoryLabel: "면접 팁",
+    question:
+      "원서 작성 단계의 1학년 1학기~3학년 2학기 성적표와 생기부는 어떻게 활용되나요?",
+    answer:
+      "자율 입력란에서 반영 과목·학기의 성취도와 세특·창체 활동을 입력하면 면접관이 성적 변화 흐름(상승·하락 폭)과 탐구 일관성을 함께 살펴 맥락 있는 질문을 던집니다. 미반영 과목이나 학기는 ✕로 비워 두면 질문 생성에서 제외됩니다.",
   },
   {
-    weakPhrase: "“제가 원래 꼼꼼한 편이라 실수를 잘 안 합니다.”",
-    context: "자신의 강점을 어필해야 하는 핵심 질문",
-    options: [
-      "“항상 체크리스트를 3단계로 나누어 교차 검증하는 습관 덕분에 실험 재측정 0회를 기록했습니다.”",
-      "“성격이 원래 신중해서 주변에서 칭찬을 많이 합니다.”",
-      "“실수할까 봐 걱정이 많은 편이지만 잘 해냅니다.”",
-      "“다른 친구들보다 집중력이 조금 더 좋은 편입니다.”",
-    ],
-    answerIdx: 0,
-    tip: "성격 형용사만 말하지 말고 ‘검증 시스템 + 결과 지표’를 먼저 제시하세요.",
+    id: "faq-tip-device",
+    category: "interview",
+    categoryLabel: "면접 팁",
+    question:
+      "스피커나 마이크가 없는 컴퓨터에서도 동일하게 면접 연습이 가능한가요?",
+    answer:
+      "네, 가능합니다. 화면의 음성 파형 원과 함께 면접관 질문이 실시간 단어 단위로 표시되며, 원서 작성 단계나 면접 화면 설정에서 마이크 대신 키보드 입력 모드를 선택해 동일하게 실전 연습과 피드백 리포트를 받을 수 있습니다.",
   },
   {
-    weakPhrase: "“앞으로 대학에 가서도 최선을 다해 공부하겠습니다.”",
-    context: "진학 후 학업 계획을 묻는 마무리 질문",
-    options: [
-      "“입학만 시켜주시면 무슨 일이든 열심히 하겠습니다.”",
-      "“1학년 때 기초 통계·파이썬을 다진 뒤 2학년 데이터랩 학부연구생에 지원하겠습니다.”",
-      "“선배들과 잘 어울리면서 즐거운 캠퍼스 생활을 하겠습니다.”",
-      "“좋은 학점을 받아서 장학금을 타는 것이 목표입니다.”",
-    ],
-    answerIdx: 1,
-    tip: "입학 후 로드맵을 학년·과목·연구 목표로 쪼개 말하면 진정성이 드러납니다.",
-  },
-];
-
-// ---------------- Mini-Game 2: 5초 압박 쉴드 방어 ----------------
-type PressureRound = {
-  attack: string;
-  options: string[];
-  bestIdx: number;
-  reason: string;
-};
-
-const PRESSURE_ROUNDS: PressureRound[] = [
-  {
-    attack:
-      "“이 활동은 친구들이 다 해준 거 아닌가요? 지원자 본인이 한 게 안 보이는데요.”",
-    options: [
-      "“아닙니다! 저도 정말 열심히 참여했고 회의도 매번 갔습니다.”",
-      "“자료 수집과 발표를 맡긴 했지만 제 역할은 3번 파트 초안 작성이었습니다.”",
-      "“제가 데이터 전처리 코드 240줄을 직접 구현해 팀 정확도를 15% 올린 것이 제 핵심 기여입니다.”",
-    ],
-    bestIdx: 2,
-    reason:
-      "감정적 반박 대신 ‘내가 만든 산출물 + 수치 결과’를 즉시 제시해야 압박을 방어합니다.",
+    id: "faq-acc-signup",
+    category: "account",
+    categoryLabel: "계정 · 이용권",
+    question: "Google 계정 로그인 시 최초 무료 1회는 어떻게 지급되나요?",
+    answer:
+      "Google 계정으로 처음 로그인하면 사용자 계정이 생성되면서 무료 면접 이용권 1회가 자동 지급됩니다. 지급된 잔여 횟수는 화면 상단의 ‘잔여 횟수: N회’ 배지에서 언제든 확인할 수 있습니다.",
   },
   {
-    attack: "“그 주장은 한계점이 너무 명확한데, 실패 가능성은 생각해 봤나요?”",
-    options: [
-      "“실패할 리 없다고 생각해서 별도 대비는 안 했습니다.”",
-      "“표본 편향 한계를 인지해 교차 검증 단계를 추가 설계했으며, 보완 데이터로 오차를 줄였습니다.”",
-      "“교수님 말씀이 맞긴 한데 고등학교 수준에서는 어쩔 수 없었습니다.”",
-    ],
-    bestIdx: 1,
-    reason: "한계를 인정한 뒤 곧바로 보완 대책을 제시하는 태도가 핵심입니다.",
+    id: "faq-acc-deduct",
+    category: "account",
+    categoryLabel: "계정 · 이용권",
+    question:
+      "이용권은 어느 시점에 차감되며, 꼬리질문이 나올 때마다 추가로 줄어드나요?",
+    answer:
+      "아니요. 이용권 1회는 모의면접을 시작해 맞춤형 질문 세트가 정상 생성될 때 한 번만 차감됩니다. 해당 면접 세션 안에서 이어지는 꼬리질문과 종료 후 문항별 리포트·모범답안 생성까지는 추가 차감 없이 진행됩니다.",
   },
   {
-    attack: "“우리 학과 말고 다른 과 지원해도 될 것 같은데 왜 굳이 여기죠?”",
-    options: [
-      "“여기가 취업률도 높고 유명해서 지원했습니다.”",
-      "“적성이 여러 분야에 열려 있어서 다 잘할 수 있습니다.”",
-      "“고교 2년간 수행한 AI·윤리 융합 탐구를 심화할 수 있는 커리큘럼이 이 학과에만 있기 때문입니다.”",
-    ],
-    bestIdx: 2,
-    reason:
-      "자신의 과거 탐구와 해당 학과만의 고유 커리큘럼을 1:1로 연결해야 합니다.",
+    id: "faq-acc-charge",
+    category: "account",
+    categoryLabel: "계정 · 이용권",
+    question: "잔여 횟수가 0회가 되었을 때는 어떻게 추가 이용할 수 있나요?",
+    answer:
+      "잔여 횟수가 0회이고 유효한 7일 사용권도 없을 때 상단 배지 또는 ‘면접 시작’ 버튼을 누르면 ‘825원 결제하고 3회 추가 이용하기(3회 이용권)’ 또는 ‘2,500원 7일 사용권(하루 최대 10회)’ 안내창이 열립니다. 계좌이체 입금 완료 신청 후 관리자 승인이 완료되면 즉시 반영됩니다.",
   },
   {
-    attack: "“그 성적으로 이 전공 수업을 따라갈 수 있다고 생각하나요?”",
-    options: [
-      "“2학년 2학기 이후 미적분·물리 성적을 2등급 끌어올린 자기주도 학습 루틴으로 충분히 극복 가능합니다.”",
-      "“시험 당일 컨디션이 안 좋아서 실수한 것뿐입니다.”",
-      "“수능 끝나고 겨울방학 때부터 열심히 예습하겠습니다.”",
-    ],
-    bestIdx: 0,
-    reason: "변명 대신 ‘최근 성적 상승 추이와 구체적 학습 방법’으로 답하세요.",
+    id: "faq-acc-privacy",
+    category: "account",
+    categoryLabel: "계정 · 이용권",
+    question:
+      "제출한 자기소개서, 이전 면접 기록 및 계정 문의는 어떻게 관리되나요?",
+    answer:
+      "입력하신 자기소개서 원문은 질문 생성 직후 메모리에서 즉시 파기되며 서버에 저장되지 않습니다. 이전 면접 점수와 성장 그래프는 상단 ‘면접 기록’ · ‘성장 그래프’ 메뉴에서 열람·삭제할 수 있고, 계정 및 오류 문의는 하단 문의 이메일(qazqwerty2088@gmail.com)로 보내실 수 있습니다.",
   },
 ];
 
-const TUTORIAL_STEPS = [
-  {
-    badge: "STEP 1 / 3 · 간편 메뉴",
-    title: "상단 4개 버튼으로 바로 이동해요",
-    body: "화면 위의 큰 메뉴 버튼 [로비 · 면접실 입장 · 상점 · 미니게임]을 누르면 원하는 곳으로 한 번에 이동할 수 있어요.",
-    mood: "happy" as const,
-  },
-  {
-    badge: "STEP 2 / 3 · 1:1 면접실",
-    title: "면접관을 고르고 면접실로 들어가세요",
-    body: "로비에서 내 레벨에 열린 면접관(격려 멘토 → 입학사정관 → 압박 교수님)을 고른 뒤 [면접실 입장]을 누르면 자소서 기반 1:1 실전 면접이 시작됩니다.",
-    mood: "normal" as const,
-  },
-  {
-    badge: "STEP 3 / 3 · 성장 & 이스터에그",
-    title: "퀘스트 · 리그 · 상점을 즐겨보세요",
-    body: "매일 퀘스트와 미니게임으로 경험치와 코인을 모아 상점에서 꾸미기 아이템을 살 수 있어요. 운이 좋으면 상점에 비밀 바나나가 뜰지도 몰라요!",
-    mood: "happy" as const,
-  },
-];
+function directoryToPreselected(item: SchoolDirectoryItem): PreselectedSchool {
+  return {
+    canonical: item.canonical,
+    level: item.level,
+    category: item.category,
+    location: item.location,
+    shortLocation: item.shortLocation,
+    summary: item.summary,
+    ...(item.talentProfile ? { talentProfile: item.talentProfile } : {}),
+    ...(item.departments ? { departments: item.departments } : {}),
+    ...(item.signaturePrograms
+      ? { signaturePrograms: item.signaturePrograms }
+      : {}),
+    ...(item.keyFacts ? { keyFacts: item.keyFacts } : {}),
+  };
+}
 
 export default function LobbyScreen({
   isGuest,
   username,
+  credits = null,
+  passExpiresAt = null,
+  hasActivePass = false,
+  dailyPassCount = null,
+  dailyPassLimit = null,
+  dailyPassRemaining = null,
+  creditsLoading = false,
+  isAdminUser = false,
+  onOpenAdmin,
+  onOpenPaymentModal,
   selectedInterviewer,
+  initialSection = "overview",
   onSelectInterviewer,
   onGoSetup,
   onSignOut,
 }: Props) {
-  const [section, setSection] = useState<HubSection>("lobby");
+  const [section, setSection] = useState<DashboardSection>(initialSection);
   const [self, setSelf] = useState<PlayerSelfState | null>(() =>
     getCachedSelfState(),
   );
-  const [league, setLeague] = useState<WeeklyLeagueInfo | null>(
-    () => getCachedSelfState()?.weeklyLeague ?? null,
+  const [historyEntries, setHistoryEntries] = useState<InterviewHistoryEntry[]>(
+    () => loadLocalHistory(username, isGuest),
   );
-  const [showFullLeague, setShowFullLeague] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
-  const { particles, spawnFromEvent } = usePixelBurst();
-
-  // First-visit mini tutorial
-  const [showTutorial, setShowTutorial] = useState(() => {
-    try {
-      return localStorage.getItem(TUTORIAL_STORAGE_KEY) !== "done";
-    } catch {
-      return false;
-    }
-  });
-  const [tutorialStep, setTutorialStep] = useState(0);
-
-  // Shop rare Easter egg banana roll
-  const [bananaInShop, setBananaInShop] = useState(false);
-
-  // Mini-game state
-  const [activeGame, setActiveGame] = useState<null | "vocab" | "pressure">(
-    null,
+  const [typeFilter, setTypeFilter] = useState<"all" | InterviewLevel>("all");
+  const [schoolQuery, setSchoolQuery] = useState("");
+  const [schoolFilter, setSchoolFilter] = useState<InterviewLevel | "all">(
+    "all",
   );
-  const [roundIdx, setRoundIdx] = useState(0);
-  const [gameScore, setGameScore] = useState(0);
-  const [selectedChoice, setSelectedChoice] = useState<number | null>(null);
-  const [gameDone, setGameDone] = useState<{
-    score: number;
-    maxScore: number;
-    rewardXp: number;
-    rewardCoins: number;
-  } | null>(null);
-  const [pressureTimer, setPressureTimer] = useState(5);
-
-  const refreshHub = useCallback(async () => {
-    const [me, lg] = await Promise.all([
-      isGuest ? Promise.resolve(null) : fetchSelfState(),
-      fetchWeeklyLeagueApi(),
-    ]);
-    if (me) {
-      setSelf(me);
-      setLeague(me.weeklyLeague);
-    } else if (lg) {
-      setLeague(lg);
-    }
-  }, [isGuest]);
+  const [regionFilter, setRegionFilter] = useState<SchoolRegion>("all");
+  const [schoolPage, setSchoolPage] = useState(1);
+  const [onlineSchools, setOnlineSchools] = useState<PreselectedSchool[]>([]);
+  const [searchingOnline, setSearchingOnline] = useState(false);
+  const [expandedSchool, setExpandedSchool] = useState<string | null>(null);
+  const [copiedEmail, setCopiedEmail] = useState(false);
+  const [faqCategory, setFaqCategory] = useState<"all" | FaqCategory>("all");
+  const [openFaqId, setOpenFaqId] = useState<string | null>(
+    "faq-tip-structure",
+  );
+  const {
+    activeStep: tutorialStep,
+    scrollProgress: tutorialProgress,
+    isScrolled: tutorialVisible,
+    dismissed: tutorialDismissed,
+    setDismissed: setTutorialDismissed,
+    scrollToStep: scrollToTutorialStep,
+    getRevealState,
+  } = useScrollTutorial(section === "overview", OVERVIEW_TUTORIAL_STEPS);
 
   useEffect(() => {
-    void refreshHub();
+    setSection(initialSection);
+  }, [initialSection]);
+
+  useEffect(() => {
+    setSchoolPage(1);
+  }, [schoolQuery, schoolFilter, regionFilter]);
+
+  useEffect(() => {
+    const localList = loadLocalHistory(username, isGuest);
+    setHistoryEntries(localList);
+
+    if (!isGuest) {
+      void fetchSelfState();
+      void fetchInterviewHistoryApi().then((serverList) => {
+        if (serverList.length > 0) {
+          const merged = mergeHistoryLists(serverList, localList);
+          setHistoryEntries(merged);
+          writeLocalHistory(username, false, merged);
+        }
+      });
+    }
     return subscribeSocialEvents((ev) => {
       if (ev.type === "self:update") {
         setSelf(ev.state);
-        if (ev.state) setLeague(ev.state.weeklyLeague);
-      } else if (ev.type === "leaderboard:update") {
-        void fetchWeeklyLeagueApi().then((lg) => {
-          if (lg) setLeague(lg);
-        });
       }
     });
-  }, [refreshHub]);
+  }, [isGuest, username]);
 
-  // 5-second fuse timer for Pressure Defense mini-game
   useEffect(() => {
-    if (activeGame !== "pressure" || gameDone || selectedChoice !== null) {
+    const clean = schoolQuery.trim();
+    if (section !== "schools" || clean.length === 1) {
+      if (clean.length === 1) {
+        setOnlineSchools([]);
+        setSearchingOnline(false);
+      }
       return;
     }
-    setPressureTimer(5);
-    const id = window.setInterval(() => {
-      setPressureTimer((prev) => {
-        if (prev <= 1) {
-          window.clearInterval(id);
-          playStarDown();
-          setSelectedChoice(-1);
-          return 0;
+
+    let cancelled = false;
+    setSearchingOnline(true);
+    const delayMs = clean.length === 0 ? 60 : 280;
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await searchSchoolsOnline(
+          clean,
+          schoolFilter,
+          regionFilter,
+          schoolPage,
+        );
+        if (!cancelled) {
+          setOnlineSchools((prev) => {
+            if (schoolPage <= 1) return res;
+            const merged = new Map<string, PreselectedSchool>();
+            for (const s of prev) merged.set(s.canonical, s);
+            for (const s of res) merged.set(s.canonical, s);
+            return Array.from(merged.values());
+          });
         }
-        playCountdownBeep(prev <= 2);
-        return prev - 1;
-      });
-    }, 1000);
-    return () => window.clearInterval(id);
-  }, [activeGame, roundIdx, gameDone, selectedChoice]);
+      } finally {
+        if (!cancelled) {
+          setSearchingOnline(false);
+        }
+      }
+    }, delayMs);
 
-  const rollShopBanana = () => {
-    const found = Math.random() < BANANA_SPAWN_CHANCE;
-    setBananaInShop(found);
-  };
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [section, schoolQuery, schoolFilter, regionFilter, schoolPage]);
 
-  const openShopSection = () => {
-    playClick();
-    rollShopBanana();
-    setSection("shop");
-  };
+  const effectiveUsername = self?.profile.username ?? username ?? "사용자";
+  const isDev = isDevAccount(effectiveUsername);
 
-  const closeTutorial = () => {
-    playClick();
-    setShowTutorial(false);
-    try {
-      localStorage.setItem(TUTORIAL_STORAGE_KEY, "done");
-    } catch {
-      /* ignore */
+  const localMatchedSchools = useMemo(
+    () => searchSchoolDirectory(schoolQuery, schoolFilter, regionFilter),
+    [schoolQuery, schoolFilter, regionFilter],
+  );
+
+  const combinedSchools = useMemo(() => {
+    const map = new Map<string, PreselectedSchool>();
+    for (const item of localMatchedSchools) {
+      const key = normalizeSchoolText(item.canonical);
+      if (!map.has(key)) map.set(key, directoryToPreselected(item));
     }
-  };
-
-  const playerLevel = self?.profile.level ?? 1;
-  const playerXp = self?.profile.xp ?? 0;
-  const nextXp = xpNeededForLevel(playerLevel);
-  const xpPct = Math.min(100, Math.round((playerXp / nextXp) * 100));
-  const grade = getAdmissionGrade(playerLevel);
-  const badgeMeta = getBadgeMeta(self?.equippedBadge ?? "none");
-  const activeInterviewer =
-    INTERVIEWER_CATALOG.find((iv) => iv.id === selectedInterviewer) ??
-    INTERVIEWER_CATALOG[0]!;
-
-  const handleClaimQuest = async (
-    questId: string,
-    e: React.MouseEvent<HTMLButtonElement>,
-  ) => {
-    if (isGuest) return;
-    playConfirm();
-    spawnFromEvent(e, 16);
-    const res = await claimDailyQuestApi(questId);
-    if (!res.ok) {
-      setNotice(res.error);
-      return;
-    }
-    playCoin();
-    if (res.leveledUp) playLevelUp();
-    setNotice(
-      `일일 퀘스트 완료! +${res.rewardXp} EXP · +${res.rewardCoins} COIN 획득!`,
-    );
-  };
-
-  const handleBuyItem = async (
-    itemId: string,
-    e: React.MouseEvent<HTMLButtonElement>,
-  ) => {
-    if (isGuest) {
-      setNotice(
-        "게스트 모드에서는 상점을 이용할 수 없습니다. 로그인해 주세요!",
-      );
-      return;
-    }
-    spawnFromEvent(e, 14);
-    const res = await buyShopItemApi(itemId);
-    if (!res.ok) {
-      playStarDown();
-      setNotice(res.error);
-      return;
-    }
-    playCoin();
-    setNotice(
-      itemId === EASTER_BANANA_ITEM.id
-        ? `🍌 [${res.itemName}] 획득! 이제 면접 중 언제든 던질 수 있습니다!`
-        : `[${res.itemName}] 구매 및 자동 장착 완료!`,
-    );
-  };
-
-  const handleEquipShopItem = async (
-    category: "avatar" | "background" | "badge",
-    refId: string,
-  ) => {
-    playClick();
-    const res = await saveCosmeticsApi(
-      category === "avatar"
-        ? { avatarId: refId }
-        : category === "background"
-          ? { bgId: refId }
-          : { badgeId: refId },
-    );
-    if (res.ok) {
-      playConfirm();
-      setNotice("장착이 완료되었습니다!");
-    } else {
-      setNotice(res.error);
-    }
-  };
-
-  const startMiniGame = (type: "vocab" | "pressure") => {
-    playConfirm();
-    setActiveGame(type);
-    setRoundIdx(0);
-    setGameScore(0);
-    setSelectedChoice(null);
-    setGameDone(null);
-  };
-
-  const finishMiniGame = async (
-    type: "vocab" | "pressure",
-    finalScore: number,
-  ) => {
-    const maxScore =
-      type === "vocab" ? VOCAB_QUESTIONS.length : PRESSURE_ROUNDS.length;
-    playClearFanfare();
-    let rewardXp = 10 + Math.round((finalScore / maxScore) * 25);
-    let rewardCoins = 15 + Math.round((finalScore / maxScore) * 35);
-    if (!isGuest) {
-      const serverRes = await recordMiniGameApi({
-        gameId: type,
-        score: finalScore,
-        maxScore,
-      });
-      if (serverRes) {
-        rewardXp = serverRes.gainedXp;
-        rewardCoins = serverRes.coinsEarned;
-        if (serverRes.leveledUp) playLevelUp();
+    for (const online of onlineSchools) {
+      if (schoolFilter !== "all" && online.level !== schoolFilter) continue;
+      if (
+        regionFilter !== "all" &&
+        getSchoolRegion(online.location || "") !== regionFilter
+      ) {
+        continue;
+      }
+      const key = normalizeSchoolText(online.canonical);
+      if (!map.has(key)) {
+        map.set(key, online);
       }
     }
-    setGameDone({ score: finalScore, maxScore, rewardXp, rewardCoins });
-  };
+    const list = Array.from(map.values());
+    const cleanQ = schoolQuery.trim();
+    if (!cleanQ) return list;
+    return list.sort(
+      (a, b) =>
+        scoreSchoolMatch(cleanQ, b.canonical) -
+          scoreSchoolMatch(cleanQ, a.canonical) ||
+        a.canonical.localeCompare(b.canonical, "ko"),
+    );
+  }, [
+    localMatchedSchools,
+    onlineSchools,
+    schoolFilter,
+    regionFilter,
+    schoolQuery,
+  ]);
 
-  const submitVocabChoice = (
-    idx: number,
-    e: React.MouseEvent<HTMLButtonElement>,
-  ) => {
-    if (selectedChoice !== null) return;
-    const q = VOCAB_QUESTIONS[roundIdx]!;
-    const correct = idx === q.answerIdx;
-    setSelectedChoice(idx);
-    if (correct) {
-      playStarUp();
-      spawnFromEvent(e, 14);
-      setGameScore((s) => s + 1);
-    } else {
-      playStarDown();
+  const localQuestionCount = useMemo(
+    () => historyEntries.reduce((sum, item) => sum + item.answeredCount, 0),
+    [historyEntries],
+  );
+  const localBestScore = useMemo(
+    () =>
+      historyEntries.reduce((mx, item) => Math.max(mx, item.overallScore), 0),
+    [historyEntries],
+  );
+
+  const interviewsCompleted = Math.max(
+    self?.profile.interviewsCompleted ?? 0,
+    historyEntries.length,
+  );
+  const totalQuestions = Math.max(
+    self?.profile.totalQuestions ?? 0,
+    localQuestionCount,
+  );
+  const bestOverallScore = Math.max(
+    self?.bestOverallScore ?? 0,
+    localBestScore,
+  );
+
+  const handleDeleteHistory = (entryId: string) => {
+    const nextLocal = deleteLocalHistoryEntry(username, isGuest, entryId);
+    setHistoryEntries(nextLocal);
+    if (!isGuest) {
+      void deleteInterviewHistoryApi(entryId).then((serverNext) => {
+        if (serverNext) {
+          const merged = mergeHistoryLists(serverNext, nextLocal);
+          setHistoryEntries(merged);
+          writeLocalHistory(username, false, merged);
+        }
+      });
     }
   };
-
-  const submitPressureChoice = (
-    idx: number,
-    e: React.MouseEvent<HTMLButtonElement>,
-  ) => {
-    if (selectedChoice !== null) return;
-    const q = PRESSURE_ROUNDS[roundIdx]!;
-    const correct = idx === q.bestIdx;
-    setSelectedChoice(idx);
-    if (correct) {
-      playStarUp();
-      spawnFromEvent(e, 14);
-      setGameScore((s) => s + 1);
-    } else {
-      playStarDown();
-    }
-  };
-
-  const advanceMiniGame = () => {
-    playClick();
-    if (!activeGame) return;
-    const max =
-      activeGame === "vocab" ? VOCAB_QUESTIONS.length : PRESSURE_ROUNDS.length;
-    if (roundIdx + 1 >= max) {
-      void finishMiniGame(activeGame, gameScore);
-      return;
-    }
-    setRoundIdx((r) => r + 1);
-    setSelectedChoice(null);
-  };
-
-  const handleInterviewerPick = (
-    id: InterviewerId,
-    minLevel: number,
-    e: React.MouseEvent<HTMLButtonElement>,
-  ) => {
-    if (playerLevel < minLevel) {
-      playStarDown();
-      setNotice(`레벨 ${minLevel} 달성 시 해금되는 면접관입니다!`);
-      return;
-    }
-    playConfirm();
-    spawnFromEvent(e, 14);
-    onSelectInterviewer(id);
-  };
-
-  const quests = self?.dailyQuests ?? [
-    {
-      id: "first_question",
-      title: "첫 질문 완료하기",
-      description: "면접에서 1문항 이상 답변하세요.",
-      target: 1,
-      progress: 0,
-      rewardXp: 30,
-      rewardCoins: 25,
-      claimed: false,
-    },
-    {
-      id: "complete_run",
-      title: "실전 모의면접 완주",
-      description: "면접 1세트를 완료하세요.",
-      target: 1,
-      progress: 0,
-      rewardXp: 50,
-      rewardCoins: 40,
-      claimed: false,
-    },
-    {
-      id: "minigame_1",
-      title: "두괄식 미니게임 훈련",
-      description: "미니게임을 1회 클리어하세요.",
-      target: 1,
-      progress: 0,
-      rewardXp: 25,
-      rewardCoins: 30,
-      claimed: false,
-    },
-  ];
-
-  const visibleLeagueEntries = showFullLeague
-    ? (league?.entries ?? [])
-    : (league?.entries ?? []).slice(0, 4);
 
   return (
-    <div className="min-h-screen flex flex-col">
-      <PixelBurstLayer particles={particles} />
+    <div className="min-h-screen flex flex-col bg-canvas">
+      {/* Top Bar */}
+      <header className="border-b border-border bg-header backdrop-blur sticky top-0 z-20">
+        <div className="max-w-6xl mx-auto px-6 h-16 flex items-center justify-between gap-6">
+          <a
+            href="#overview"
+            onClick={(e) => {
+              e.preventDefault();
+              setSection("overview");
+            }}
+            className="whitespace-nowrap shrink-0"
+          >
+            <PassgateLogo />
+          </a>
 
-      {/* Clean Slim Header */}
-      <header className="border-b-2 border-[#7d98e0] bg-[#293d78]/95 backdrop-blur sticky top-0 z-10">
-        <div className="max-w-6xl mx-auto px-5 py-3 flex items-center justify-between gap-3 flex-wrap">
+          <nav
+            className="hidden md:flex items-center gap-5 text-sm font-kr font-medium text-ink-muted"
+            aria-label="주 메뉴"
+          >
+            {(
+              [
+                ["overview", "홈"],
+                ["types", "학교 종류"],
+                ["schools", "전국 학교"],
+                ["history", "면접 기록"],
+                ["growth", "성장 그래프"],
+              ] as [DashboardSection, string][]
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setSection(id)}
+                className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors ${
+                  section === id
+                    ? "border-accent text-ink font-semibold"
+                    : "border-transparent hover:text-ink"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </nav>
+
           <div className="flex items-center gap-2.5 shrink-0">
-            {isGuest ? (
-              <PixelCharacter mood="normal" className="w-7 h-7" />
-            ) : (
-              <PixelAvatarById
-                avatarId={self?.profile.avatarId ?? "student"}
-                className="w-7 h-7"
-              />
+            <CreditStatusBadge
+              credits={credits}
+              passExpiresAt={passExpiresAt}
+              hasActivePass={hasActivePass}
+              dailyPassCount={dailyPassCount}
+              dailyPassLimit={dailyPassLimit}
+              dailyPassRemaining={dailyPassRemaining}
+              loading={creditsLoading}
+              onClick={onOpenPaymentModal}
+            />
+            {isAdminUser && onOpenAdmin && (
+              <button
+                type="button"
+                onClick={onOpenAdmin}
+                className="pg-btn px-2.5 py-1.5 text-xs font-kr text-accent-ink border-accent-border bg-accent-soft whitespace-nowrap shrink-0"
+              >
+                관리자 (/admin)
+              </button>
             )}
-            <span className="font-pixel text-base text-[#ffd700] tracking-tight whitespace-nowrap">
-              pass<span className="text-[#ffffff]">gate</span>
+            <ThemeToggleButton compact />
+            <SettingsHeaderButton compact />
+            <span className="hidden sm:inline text-xs font-kr text-ink-subtle whitespace-nowrap">
+              {isGuest ? "게스트" : effectiveUsername}
+              {isDev ? " · 관리자" : ""}
             </span>
-          </div>
-
-          <div className="flex items-center gap-2 flex-wrap">
             <button
               type="button"
               onClick={() => {
-                playClick();
-                setTutorialStep(0);
-                setShowTutorial(true);
+                const activePass = Boolean(
+                  hasActivePass ||
+                  (passExpiresAt && passExpiresAt > Date.now()),
+                );
+                const passBlocked =
+                  activePass && (dailyPassRemaining ?? 1) <= 0;
+                const creditBlocked =
+                  !activePass && credits !== null && credits <= 0;
+                if ((passBlocked || creditBlocked) && onOpenPaymentModal) {
+                  onOpenPaymentModal();
+                  return;
+                }
+                onGoSetup();
               }}
-              className="pixel-btn px-2.5 py-1.5 text-xs flex items-center gap-1"
-              title="처음 오셨나요? 간단한 안내 보기"
+              className="pg-btn-primary px-4 py-2 text-xs whitespace-nowrap shrink-0"
             >
-              <HelpCircle className="w-3.5 h-3.5 text-[#56d7ff]" />
-              <span className="hidden sm:inline">튜토리얼</span>
+              면접 시작
             </button>
-            <SocialHubHeaderButton isGuest={isGuest} compact />
-            <ApiKeyHeaderButton compact />
-            <span
-              className={`pixel-tag ${
-                isGuest
-                  ? "border-[#b8ccff] text-[#dce7ff]"
-                  : "border-[#ffd700] text-[#ffd700]"
-              }`}
-            >
-              {isGuest ? "GUEST" : (username ?? "USER")}
-            </span>
             <button
               type="button"
-              onClick={() => {
-                playClick();
-                onSignOut();
-              }}
-              className="pixel-btn px-2.5 py-1.5 text-xs flex items-center gap-1"
-              title="로그아웃"
+              onClick={onSignOut}
+              className="pg-btn p-2 text-ink-subtle hover:text-ink shrink-0"
+              title={isGuest ? "나가기" : "로그아웃"}
+              aria-label={isGuest ? "나가기" : "로그아웃"}
             >
-              <LogOut className="w-3.5 h-3.5" />
+              <LogOut className="w-4 h-4" />
             </button>
           </div>
         </div>
+
+        {/* Mobile sub-navigation */}
+        <div className="md:hidden border-t border-border px-6 py-2 flex items-center gap-5 text-xs font-kr overflow-x-auto">
+          {(
+            [
+              ["overview", "홈"],
+              ["types", "학교 종류"],
+              ["schools", "전국 학교"],
+              ["history", "면접 기록"],
+              ["growth", "성장 그래프"],
+              ["guide", "답변 원칙"],
+            ] as [DashboardSection, string][]
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setSection(id)}
+              className={`whitespace-nowrap shrink-0 py-1 font-medium ${
+                section === id
+                  ? "text-accent-ink font-semibold"
+                  : "text-ink-subtle"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
       </header>
 
-      <main className="flex-1 max-w-6xl w-full mx-auto px-5 py-6 space-y-5">
-        {/* HIGH-VISIBILITY 4-MODE COMMAND DOCK */}
-        <nav
-          aria-label="주요 메뉴 선택"
-          className="grid grid-cols-2 lg:grid-cols-4 gap-3"
-        >
-          <button
-            type="button"
-            onClick={() => {
-              playClick();
-              setSection("lobby");
-            }}
-            className={`p-3.5 border-3 text-left transition-all flex items-center gap-3 shadow-[4px_4px_0px_#162047] ${
-              section === "lobby"
-                ? "border-[#ffd700] bg-[#4967b8]"
-                : "border-[#7d98e0] bg-[#354e94] hover:border-[#ffd700]/80 hover:bg-[#3e5bad]"
-            }`}
-          >
-            <div className="w-10 h-10 border-2 border-[#ffd700] bg-[#24366b] flex items-center justify-center shrink-0">
-              <Home className="w-5 h-5 text-[#ffd700]" />
-            </div>
-            <div className="min-w-0">
-              <p className="font-kr text-sm font-bold text-[#ffffff]">로비</p>
-              <p className="font-kr text-[11px] text-[#cfe0ff] truncate">
-                등급 · 퀘스트 · 리그
-              </p>
-            </div>
-          </button>
-
-          <button
-            type="button"
-            onClick={(e) => {
-              playConfirm();
-              spawnFromEvent(e, 16);
-              onGoSetup();
-            }}
-            className="p-3.5 border-3 border-[#34d399] bg-[#1e6357] hover:bg-[#257869] text-left transition-all flex items-center gap-3 shadow-[4px_4px_0px_#162047]"
-          >
-            <div className="w-10 h-10 border-2 border-[#6ee7b7] bg-[#14453d] flex items-center justify-center shrink-0">
-              <Mic className="w-5 h-5 text-[#6ee7b7]" />
-            </div>
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center justify-between gap-1">
-                <p className="font-kr text-sm font-bold text-[#ffffff]">
-                  면접실 입장
-                </p>
-                <span className="font-pixel text-[9px] text-[#6ee7b7]">▶</span>
-              </div>
-              <p className="font-kr text-[11px] text-[#c7f9e7] truncate">
-                AI 1:1 실전 면접
-              </p>
-            </div>
-          </button>
-
-          <button
-            type="button"
-            onClick={openShopSection}
-            className={`p-3.5 border-3 text-left transition-all flex items-center gap-3 shadow-[4px_4px_0px_#162047] ${
-              section === "shop"
-                ? "border-[#ffd700] bg-[#4967b8]"
-                : "border-[#7d98e0] bg-[#354e94] hover:border-[#ffd700]/80 hover:bg-[#3e5bad]"
-            }`}
-          >
-            <div className="w-10 h-10 border-2 border-[#fde047] bg-[#24366b] flex items-center justify-center shrink-0">
-              <ShoppingBag className="w-5 h-5 text-[#fde047]" />
-            </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                <p className="font-kr text-sm font-bold text-[#ffffff]">상점</p>
-                {self && (
-                  <span className="font-pixel text-[9px] text-[#ffd700]">
-                    {self.coins}C
-                  </span>
-                )}
-              </div>
-              <p className="font-kr text-[11px] text-[#cfe0ff] truncate">
-                캐릭터 · 배경 · 칭호
-              </p>
-            </div>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              playClick();
-              setSection("minigame");
-            }}
-            className={`p-3.5 border-3 text-left transition-all flex items-center gap-3 shadow-[4px_4px_0px_#162047] ${
-              section === "minigame"
-                ? "border-[#ffd700] bg-[#4967b8]"
-                : "border-[#7d98e0] bg-[#354e94] hover:border-[#56d7ff]/80 hover:bg-[#3e5bad]"
-            }`}
-          >
-            <div className="w-10 h-10 border-2 border-[#56d7ff] bg-[#24366b] flex items-center justify-center shrink-0">
-              <Gamepad2 className="w-5 h-5 text-[#56d7ff]" />
-            </div>
-            <div className="min-w-0">
-              <p className="font-kr text-sm font-bold text-[#ffffff]">
-                미니게임
-              </p>
-              <p className="font-kr text-[11px] text-[#cfe0ff] truncate">
-                두괄식 · 압박 훈련
-              </p>
-            </div>
-          </button>
-        </nav>
-
-        {notice && (
-          <div className="border-2 border-[#ffd700] bg-[#4663b0] px-4 py-2.5 flex items-center justify-between gap-2 animate-fade-in-up shadow-[3px_3px_0px_#162047]">
-            <span className="font-kr text-xs font-bold text-[#ffe866]">
-              ★ {notice}
-            </span>
-            <button
-              type="button"
-              onClick={() => setNotice(null)}
-              className="font-pixel text-[10px] text-[#dce7ff] hover:text-white"
-            >
-              OK
-            </button>
-          </div>
-        )}
-
-        {/* ==================== SECTION: SIMPLIFIED LOBBY HOME ==================== */}
-        {section === "lobby" && (
-          <div className="space-y-5">
-            {/* 1. Slim Top Status Strip: Grade + EXP Bar + Coins + League Rank */}
-            <section className="pixel-box-accent p-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="border-2 border-[#ffd700] bg-[#24366b] p-1.5 shrink-0">
-                  <PixelAvatarById
-                    avatarId={self?.profile.avatarId ?? "student"}
-                    className="w-11 h-11"
-                  />
-                </div>
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span
-                      className="font-kr text-base font-bold"
-                      style={{ color: grade.color }}
-                    >
-                      {grade.title}
-                    </span>
-                    <span className="font-pixel text-[10px] text-[#ffd700]">
-                      LV.{playerLevel}
-                    </span>
-                    {!isGuest && badgeMeta.id !== "none" && (
-                      <span
-                        className="pixel-tag text-[9px]"
-                        style={{
-                          borderColor: badgeMeta.color,
-                          color: badgeMeta.color,
-                        }}
-                      >
-                        [{badgeMeta.label}]
-                      </span>
-                    )}
-                  </div>
-                  <p className="font-kr text-xs text-[#dce7ff] mt-0.5 truncate">
-                    {isGuest
-                      ? "게스트 체험 모드"
-                      : `${username} · 주간 리그 #${league?.myRank ?? 1} (${league?.myWeeklyXp ?? 0} EXP)`}
+      <main className="flex-1 max-w-6xl w-full mx-auto px-6 py-10 sm:py-14 space-y-14">
+        {section === "overview" && (
+          <>
+            {/* Editorial Split Hero */}
+            <section className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-start">
+              <div className="lg:col-span-7 space-y-7 pt-1">
+                <div className="space-y-4">
+                  <p className="font-kr text-xs font-semibold tracking-wide text-accent-ink">
+                    고입 · 대입 실전 면접 연습
+                  </p>
+                  <h1 className="font-display text-3xl sm:text-[2.5rem] font-bold tracking-tight text-ink leading-[1.24] text-balance">
+                    목표 학교 기준에 맞춘
+                    <br />
+                    고입·대입 모의면접
+                  </h1>
+                  <p className="font-kr text-[15px] text-ink-muted leading-relaxed max-w-lg">
+                    전국 고등학교·대학교의 교육과정과 내 학생부, 자기소개서를
+                    바탕으로 질문합니다. 뻔한 표현을 쓰거나 활동만 나열하면 실제
+                    면접처럼 짧은 꼬리질문이 바로 이어집니다.
                   </p>
                 </div>
-              </div>
 
-              <div className="flex-1 max-w-md space-y-1">
-                <div className="flex items-center justify-between text-xs font-kr">
-                  <span className="text-[#dce7ff]">다음 레벨 경험치</span>
-                  <span className="font-pixel text-[10px] text-[#6ee7b7] tabular-nums">
-                    {playerXp} / {nextXp} ({xpPct}%)
-                  </span>
-                </div>
-                <div className="h-3 bg-[#24366b] border-2 border-[#7d98e0] overflow-hidden">
-                  <div
-                    className="h-full bg-[#34d399] transition-all duration-500"
-                    style={{ width: `${xpPct}%` }}
-                  />
-                </div>
-              </div>
-
-              <div className="flex items-center gap-2 shrink-0">
-                <div className="border-2 border-[#ffd700] bg-[#24366b] px-3 py-1.5 flex items-center gap-1.5">
-                  <Coins className="w-3.5 h-3.5 text-[#ffd700]" />
-                  <span className="font-pixel text-xs text-[#ffd700]">
-                    {self?.coins ?? 0}
-                  </span>
-                </div>
-                {(self?.bananaCount ?? 0) > 0 && (
-                  <div
-                    className="border-2 border-[#fde047] bg-[#24366b] px-2.5 py-1.5 flex items-center gap-1"
-                    title="면접에서 던질 수 있는 비밀 바나나"
-                  >
-                    <PixelBanana className="w-4 h-4" />
-                    <span className="font-pixel text-[10px] text-[#fde047]">
-                      x{self?.bananaCount}
-                    </span>
+                <div className="space-y-2.5">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const activePass = Boolean(
+                          hasActivePass ||
+                          (passExpiresAt && passExpiresAt > Date.now()),
+                        );
+                        const passBlocked =
+                          activePass && (dailyPassRemaining ?? 1) <= 0;
+                        const creditBlocked =
+                          !activePass && credits !== null && credits <= 0;
+                        if (
+                          (passBlocked || creditBlocked) &&
+                          onOpenPaymentModal
+                        ) {
+                          onOpenPaymentModal();
+                          return;
+                        }
+                        onGoSetup();
+                      }}
+                      className="pg-btn-primary px-6 py-3 text-sm"
+                    >
+                      면접 시작하기
+                      <ArrowRight className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSection("types")}
+                      className="pg-btn px-4 py-3 text-sm"
+                    >
+                      <School className="w-4 h-4 text-accent-ink" />
+                      학교 종류 보기
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSection("schools")}
+                      className="pg-btn px-4 py-3 text-sm"
+                    >
+                      <Search className="w-4 h-4 text-ink-muted" />
+                      전국 학교 검색
+                    </button>
                   </div>
-                )}
-              </div>
-            </section>
 
-            {/* 2. Clean 1:1 Interviewer Selector + Single Desk Preview */}
-            <section className="pixel-box p-5 space-y-4">
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <h2 className="font-kr text-base font-bold text-[#ffffff]">
-                  오늘의 1:1 면접관 고르기
-                </h2>
-                <span className="font-kr text-xs text-[#cfe0ff]">
-                  레벨이 오르면 새 면접관이 해금돼요
-                </span>
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setSection("history")}
+                      className="pg-btn px-4 py-2 text-xs font-kr"
+                    >
+                      <History className="w-3.5 h-3.5 text-ink-muted" />
+                      이전 면접 기록
+                      {historyEntries.length > 0 && (
+                        <span className="font-mono-num text-accent-ink font-bold">
+                          ({historyEntries.length})
+                        </span>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSection("growth")}
+                      className="pg-btn px-4 py-2 text-xs font-kr"
+                    >
+                      <LineChartIcon className="w-3.5 h-3.5 text-accent-ink" />
+                      내 성장 그래프 보기
+                    </button>
+                  </div>
+                </div>
+
+                {/* Inline numeric summary without boxed cards */}
+                <dl className="pt-6 border-t border-border grid grid-cols-3 gap-6 max-w-md">
+                  <div>
+                    <dt className="font-kr text-xs text-ink-subtle">
+                      완료 면접
+                    </dt>
+                    <dd className="font-mono-num text-xl font-bold text-ink mt-1">
+                      {interviewsCompleted > 0
+                        ? `${interviewsCompleted}회`
+                        : "0회"}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="font-kr text-xs text-ink-subtle">
+                      누적 문항
+                    </dt>
+                    <dd className="font-mono-num text-xl font-bold text-ink mt-1">
+                      {totalQuestions > 0 ? `${totalQuestions}개` : "0개"}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="font-kr text-xs text-ink-subtle">
+                      최고 점수
+                    </dt>
+                    <dd className="font-mono-num text-xl font-bold text-ink mt-1">
+                      {bestOverallScore > 0 ? `${bestOverallScore}점` : "—"}
+                    </dd>
+                  </div>
+                </dl>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              {/* Clean Interviewer Style List */}
+              <div className="lg:col-span-5 rounded-xl border border-border bg-surface divide-y divide-border overflow-hidden">
+                <div className="px-5 py-4 bg-surface-muted/60">
+                  <h2 className="font-kr text-sm font-bold text-ink">
+                    면접관 분위기 고르기
+                  </h2>
+                  <p className="font-kr text-xs text-ink-subtle mt-0.5">
+                    원하는 난이도와 질문 톤을 먼저 정해 두세요.
+                  </p>
+                </div>
+
                 {INTERVIEWER_CATALOG.map((iv) => {
-                  const unlocked = playerLevel >= iv.minLevel;
                   const active = selectedInterviewer === iv.id;
                   return (
                     <button
                       key={iv.id}
                       type="button"
-                      onClick={(e) =>
-                        handleInterviewerPick(iv.id, iv.minLevel, e)
-                      }
-                      className={`px-3.5 py-2.5 border-2 text-left transition-all flex items-center justify-between gap-2 ${
+                      onClick={() => onSelectInterviewer(iv.id)}
+                      className={`w-full text-left px-5 py-4 transition-colors flex items-start justify-between gap-4 ${
                         active
-                          ? "border-[#ffd700] bg-[#4a69bd]"
-                          : unlocked
-                            ? "border-[#7d98e0] bg-[#2a3f7a] hover:border-[#ffd700]/70"
-                            : "border-[#5d73b3] bg-[#25376b]/70 opacity-65"
+                          ? "bg-accent-soft"
+                          : "bg-surface hover:bg-surface-hover"
                       }`}
                     >
-                      <div className="min-w-0">
-                        <p className="font-kr text-xs font-bold text-[#ffffff] truncate">
-                          {iv.roleTitle}
-                        </p>
-                        <p
-                          className="font-pixel text-[9px] mt-0.5"
-                          style={{ color: iv.accentColor }}
-                        >
-                          {iv.badge}
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex items-center gap-2 font-kr">
+                          <span className="text-sm font-bold text-ink">
+                            {iv.roleTitle}
+                          </span>
+                          <span className="text-xs text-ink-subtle">
+                            · {iv.badge}
+                          </span>
+                        </div>
+                        <p className="font-kr text-xs text-ink-muted leading-relaxed">
+                          {iv.description}
                         </p>
                       </div>
-                      {!unlocked ? (
-                        <Lock className="w-4 h-4 text-[#ff9eb3] shrink-0" />
-                      ) : active ? (
-                        <Check className="w-4 h-4 text-[#ffd700] shrink-0" />
-                      ) : null}
+                      <span
+                        aria-hidden="true"
+                        className={`w-4 h-4 rounded-full border shrink-0 mt-1 flex items-center justify-center ${
+                          active
+                            ? "border-accent bg-accent"
+                            : "border-border-strong"
+                        }`}
+                      >
+                        {active && (
+                          <span className="w-1.5 h-1.5 rounded-full bg-white" />
+                        )}
+                      </span>
                     </button>
                   );
                 })}
               </div>
+            </section>
 
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
-                <div className="lg:col-span-8">
-                  <PixelDeskInterviewScene
-                    interviewerId={activeInterviewer.id}
-                    interviewerName={activeInterviewer.roleTitle}
-                    roleTitle={activeInterviewer.roleTitle}
-                    expression={
-                      activeInterviewer.id === "warm_mentor"
-                        ? "warm"
-                        : activeInterviewer.id === "strict_officer"
-                          ? "skeptical"
-                          : "strict"
-                    }
-                    speaking={false}
-                    listening={false}
-                    interrupted={false}
-                  />
-                </div>
-                <div className="lg:col-span-4 space-y-3">
-                  <p className="font-kr text-xs text-[#dce7ff] leading-relaxed">
-                    {activeInterviewer.description}
+            {/* Editorial Hairline Evaluation Criteria Section */}
+            <section
+              id="tut-section-criteria"
+              data-tutorial-step="criteria"
+              data-reveal={getRevealState("criteria")}
+              className="pg-scroll-section pt-10 border-t border-border space-y-6 scroll-mt-20"
+            >
+              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+                <div>
+                  <h2 className="font-display text-lg font-bold text-ink">
+                    면접에서 보는 네 가지 기준
+                  </h2>
+                  <p className="font-kr text-xs text-ink-subtle mt-1">
+                    연습 중 실시간 코칭과 종료 후 평가 모두 아래 네 기준을
+                    살핍니다.
                   </p>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      playConfirm();
-                      spawnFromEvent(e, 16);
-                      onGoSetup();
-                    }}
-                    className="pixel-btn-primary w-full py-3.5 text-sm flex items-center justify-center gap-2"
-                  >
-                    <Play className="w-4 h-4" />
-                    면접실 입장하기
-                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSection("guide")}
+                  className="font-kr text-xs font-semibold text-accent-ink hover:underline self-start sm:self-auto"
+                >
+                  답변 예시 보기 →
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-8 pt-2">
+                {EVALUATION_CRITERIA.map((item) => (
+                  <div key={item.index} className="space-y-2">
+                    <span className="font-mono-num text-xs font-semibold text-accent-ink">
+                      {item.index}
+                    </span>
+                    <h3 className="font-kr text-sm font-bold text-ink">
+                      {item.title}
+                    </h3>
+                    <p className="font-kr text-xs text-ink-muted leading-relaxed">
+                      {item.summary}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </section>
+
+            {/* Stage Comparison: High School vs University */}
+            <section
+              id="tut-section-compare"
+              data-tutorial-step="compare"
+              data-reveal={getRevealState("compare")}
+              className="pg-scroll-section pt-10 border-t border-border space-y-6 scroll-mt-20"
+            >
+              <div>
+                <h2 className="font-display text-lg font-bold text-ink">
+                  고입과 대입, 질문의 초점이 다릅니다
+                </h2>
+                <p className="font-kr text-xs text-ink-subtle mt-1">
+                  지원 단계에 따라 면접관이 확인하려는 핵심 기준을 나누어
+                  질문합니다.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                <div className="rounded-xl border border-border bg-surface p-6 space-y-3">
+                  <div className="flex items-baseline justify-between gap-2 pb-3 border-b border-border">
+                    <h3 className="font-kr text-base font-bold text-ink">
+                      고등학교 입학 면접
+                    </h3>
+                    <span className="font-kr text-xs text-accent-ink font-medium">
+                      특목고 · 자사고 · 일반고
+                    </span>
+                  </div>
+                  <ul className="space-y-2.5 font-kr text-xs text-ink-muted leading-relaxed">
+                    <li>
+                      <strong className="text-ink">자기주도학습 과정:</strong>{" "}
+                      교과 공부나 탐구에서 막혔을 때 스스로 찾아보고 해결한
+                      방법을 묻습니다.
+                    </li>
+                    <li>
+                      <strong className="text-ink">공동체 인성:</strong>{" "}
+                      친구·모둠 활동 중 갈등이나 역할 분담 상황에서 내린 선택과
+                      태도를 봅니다.
+                    </li>
+                    <li>
+                      <strong className="text-ink">지원 동기 진정성:</strong>{" "}
+                      지원 학교의 교육과정·프로그램을 실제로 살펴보고 왔는지
+                      확인합니다.
+                    </li>
+                  </ul>
+                </div>
+
+                <div className="rounded-xl border border-border bg-surface p-6 space-y-3">
+                  <div className="flex items-baseline justify-between gap-2 pb-3 border-b border-border">
+                    <h3 className="font-kr text-base font-bold text-ink">
+                      대학교 입학 면접
+                    </h3>
+                    <span className="font-kr text-xs text-accent-ink font-medium">
+                      학생부종합 · 전공 구술
+                    </span>
+                  </div>
+                  <ul className="space-y-2.5 font-kr text-xs text-ink-muted leading-relaxed">
+                    <li>
+                      <strong className="text-ink">전공(진로) 적합성:</strong>{" "}
+                      고등학교 내내 이어진 교과 선택과 탐구 주제의 일관성을
+                      점검합니다.
+                    </li>
+                    <li>
+                      <strong className="text-ink">학업 역량:</strong> 성취도
+                      표와 세특에 적힌 개념을 자기 언어로 설명할 수 있는지
+                      확인합니다.
+                    </li>
+                    <li>
+                      <strong className="text-ink">탐구 논리와 깊이:</strong> 왜
+                      그 가설·변수를 택했고 반례나 오차는 어떻게 다뤘는지
+                      집요하게 묻습니다.
+                    </li>
+                  </ul>
                 </div>
               </div>
             </section>
 
-            {/* 3. Compact 2-Column Quests & Weekly League */}
-            <section className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-              {/* Left: Compact 3 Daily Quests */}
-              <div className="lg:col-span-6 pixel-box p-4 space-y-3">
-                <div className="flex items-center justify-between">
-                  <h3 className="font-kr text-sm font-bold text-[#ffd700] flex items-center gap-1.5">
-                    <Gift className="w-4 h-4" />
-                    오늘의 일일 퀘스트
-                  </h3>
-                  <span className="font-kr text-[11px] text-[#cfe0ff]">
-                    매일 초기화
-                  </span>
+            {/* School Types Guide Section (Scrollable Home) */}
+            <section
+              id="tut-section-schools"
+              data-tutorial-step="schools"
+              data-reveal={getRevealState("schools")}
+              className="pg-scroll-section pt-10 border-t border-border space-y-4 scroll-mt-20"
+            >
+              <div>
+                <h2 className="font-display text-lg font-bold text-ink">
+                  고등학교 · 대학교 종류가 헷갈린다면 먼저 살펴보세요
+                </h2>
+                <p className="font-kr text-xs text-ink-subtle mt-1">
+                  일반고·특목고(과학고·외고·국제고·마이스터고)·자사고·특성화고부터
+                  4년제 종합대·과기원·교대·전문대까지 학교 유형별 특징과 면접
+                  포인트를 정리했습니다.
+                </p>
+              </div>
+
+              <SchoolTypesPanel
+                defaultOpen
+                onQuickSearch={(kw, lv) => {
+                  setSchoolFilter(lv);
+                  setSchoolQuery(kw);
+                  setSection("schools");
+                }}
+              />
+            </section>
+
+            {/* Practice Flow Guide */}
+            <section
+              id="tut-section-flow"
+              data-tutorial-step="flow"
+              data-reveal={getRevealState("flow")}
+              className="pg-scroll-section pt-10 border-t border-border space-y-6 scroll-mt-20"
+            >
+              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+                <div>
+                  <h2 className="font-display text-lg font-bold text-ink">
+                    연습 진행 순서와 실전 규칙
+                  </h2>
+                  <p className="font-kr text-xs text-ink-subtle mt-1">
+                    스피커나 마이크가 없는 환경에서도 키보드 입력과 화면 문장
+                    표시로 동일하게 연습할 수 있습니다.
+                  </p>
                 </div>
-                <div className="space-y-2">
-                  {quests.map((q) => {
-                    const done = q.progress >= q.target;
-                    return (
-                      <div
-                        key={q.id}
-                        className={`p-3 border-2 flex items-center justify-between gap-3 ${
-                          q.claimed
-                            ? "border-[#34d399]/60 bg-[#1e5953]/65"
-                            : done
-                              ? "border-[#ffd700] bg-[#4663b0]"
-                              : "border-[#6b84c9] bg-[#2a3f7a]"
-                        }`}
+                <button
+                  type="button"
+                  onClick={() => onGoSetup()}
+                  className="font-kr text-xs font-semibold text-accent-ink hover:underline self-start sm:self-auto"
+                >
+                  바로 원서 작성하기 →
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                <div className="rounded-xl border border-border bg-surface p-5 space-y-2">
+                  <span className="font-mono-num text-xs font-semibold text-accent-ink">
+                    STEP 01
+                  </span>
+                  <h3 className="font-kr text-sm font-bold text-ink">
+                    실존 학교 선택 및 원서 입력
+                  </h3>
+                  <p className="font-kr text-xs text-ink-muted leading-relaxed">
+                    교육부 등록 고등학교와 전국 대학교 중 지원 학교를 고르고,
+                    학업 성취도 표·생활기록부·자기소개서를 적습니다. 자소서는
+                    질문 생성 직후 바로 지워집니다.
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-border bg-surface p-5 space-y-2">
+                  <span className="font-mono-num text-xs font-semibold text-accent-ink">
+                    STEP 02
+                  </span>
+                  <h3 className="font-kr text-sm font-bold text-ink">
+                    시간 무제한 답변과 5초 멈춤 감지
+                  </h3>
+                  <p className="font-kr text-xs text-ink-muted leading-relaxed">
+                    말하거나 타자를 이어가는 동안은 답변 시간을 제한하지
+                    않습니다. 반면 5초 동안 침묵하거나 의미 없는 말만 반복하면
+                    화면 가장자리가 붉어지며 다음 질문으로 넘어갑니다.
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-border bg-surface p-5 space-y-2">
+                  <span className="font-mono-num text-xs font-semibold text-accent-ink">
+                    STEP 03
+                  </span>
+                  <h3 className="font-kr text-sm font-bold text-ink">
+                    꼬리질문과 문항별 재작성 리포트
+                  </h3>
+                  <p className="font-kr text-xs text-ink-muted leading-relaxed">
+                    뻔한 미사여구나 단순 활동 나열에는 짧은 꼬리질문이 바로
+                    이어집니다. 연습이 끝나면 출제 의도와 고쳐 말하기 예시를
+                    문항별로 정리해 줍니다.
+                  </p>
+                </div>
+              </div>
+            </section>
+
+            {/* Frequently Asked Questions: Interview Tips & Account Management */}
+            <section
+              id="tut-section-faq"
+              data-tutorial-step="faq"
+              data-reveal={getRevealState("faq")}
+              className="pg-scroll-section pt-10 border-t border-border space-y-5 scroll-mt-20"
+            >
+              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+                <div className="flex items-start gap-2.5">
+                  <HelpCircle className="w-5 h-5 text-accent-ink shrink-0 mt-0.5" />
+                  <div>
+                    <h2 className="font-display text-lg font-bold text-ink">
+                      자주 묻는 질문 (FAQ)
+                    </h2>
+                    <p className="font-kr text-xs text-ink-subtle mt-1">
+                      실전 면접 팁부터 계정 로그인, 무료 이용권 및 충전·개인정보
+                      관리까지 자주 궁금해하시는 내용을 모았습니다.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="inline-flex items-center gap-1 p-1 bg-surface-muted rounded-lg shrink-0 self-start sm:self-auto">
+                  {(
+                    [
+                      { id: "all", label: "전체" },
+                      { id: "interview", label: "면접 팁" },
+                      { id: "account", label: "계정 · 이용권" },
+                    ] as const
+                  ).map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setFaqCategory(tab.id)}
+                      className={`px-3 py-1 text-xs font-kr font-medium rounded-md transition-colors whitespace-nowrap ${
+                        faqCategory === tab.id
+                          ? "bg-surface text-ink shadow-sm font-semibold"
+                          : "text-ink-subtle hover:text-ink"
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="divide-y divide-border rounded-xl border border-border bg-surface overflow-hidden">
+                {FAQ_ITEMS.filter(
+                  (item) =>
+                    faqCategory === "all" || item.category === faqCategory,
+                ).map((item) => {
+                  const isOpen = openFaqId === item.id;
+                  return (
+                    <div key={item.id}>
+                      <button
+                        type="button"
+                        aria-expanded={isOpen}
+                        onClick={() => setOpenFaqId(isOpen ? null : item.id)}
+                        className="w-full px-5 py-4 text-left flex items-center justify-between gap-4 hover:bg-surface-hover transition-colors"
                       >
-                        <div className="min-w-0">
-                          <p className="font-kr text-xs font-bold text-[#ffffff] flex items-center gap-1.5 truncate">
-                            {q.claimed || done ? (
-                              <CheckCircle2 className="w-3.5 h-3.5 text-[#6ee7b7] shrink-0" />
-                            ) : (
-                              <span className="w-3.5 h-3.5 border-2 border-[#a9beeb] inline-block shrink-0" />
-                            )}
-                            {q.title}
-                          </p>
-                          <p className="font-pixel text-[9px] text-[#ffe866] mt-1">
-                            +{q.rewardXp} EXP · +{q.rewardCoins} COIN
+                        <div className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-3 min-w-0">
+                          <span className="font-kr text-[11px] font-semibold text-accent-ink shrink-0">
+                            [{item.categoryLabel}]
+                          </span>
+                          <span className="font-kr text-sm font-semibold text-ink">
+                            {item.question}
+                          </span>
+                        </div>
+                        {isOpen ? (
+                          <ChevronUp className="w-4 h-4 text-ink-subtle shrink-0" />
+                        ) : (
+                          <ChevronDown className="w-4 h-4 text-ink-subtle shrink-0" />
+                        )}
+                      </button>
+                      {isOpen && (
+                        <div className="px-5 pb-4 pt-0.5 font-kr text-xs text-ink-muted leading-relaxed border-t border-border/50 bg-surface-muted/35">
+                          <p className="pt-3">{item.answer}</p>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          </>
+        )}
+
+        {section === "types" && (
+          <section className="space-y-8 animate-pg-fade-up">
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-border pb-5">
+              <div>
+                <h1 className="font-display text-2xl font-bold text-ink">
+                  고등학교 · 대학교 종류별 특징 안내
+                </h1>
+                <p className="font-kr text-sm text-ink-muted mt-1">
+                  일반고, 특목고(과학고·영재고·외고·국제고·마이스터고), 자사고,
+                  특성화고부터 4년제 종합대·과기원·교대·전문대까지 각 학교
+                  유형의 특징과 면접 포인트를 구분해 정리했습니다.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onGoSetup()}
+                className="pg-btn-primary px-4 py-2 text-xs font-kr shrink-0 self-start sm:self-auto"
+              >
+                학교 고르고 면접 시작
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            <div className="inline-flex items-center gap-1 p-1 bg-surface-muted rounded-lg">
+              <button
+                type="button"
+                onClick={() => setTypeFilter("all")}
+                className={`px-3 py-1.5 text-xs font-kr font-medium rounded-md transition-colors ${
+                  typeFilter === "all"
+                    ? "bg-surface text-ink shadow-sm font-semibold"
+                    : "text-ink-subtle hover:text-ink"
+                }`}
+              >
+                전체 보기 ({HIGH_SCHOOL_TYPES.length + UNIVERSITY_TYPES.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setTypeFilter("high")}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-kr font-medium rounded-md transition-colors ${
+                  typeFilter === "high"
+                    ? "bg-surface text-ink shadow-sm font-semibold"
+                    : "text-ink-subtle hover:text-ink"
+                }`}
+              >
+                <School className="w-3.5 h-3.5" />
+                고등학교 종류 ({HIGH_SCHOOL_TYPES.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setTypeFilter("univ")}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-kr font-medium rounded-md transition-colors ${
+                  typeFilter === "univ"
+                    ? "bg-surface text-ink shadow-sm font-semibold"
+                    : "text-ink-subtle hover:text-ink"
+                }`}
+              >
+                <GraduationCap className="w-3.5 h-3.5" />
+                대학교 종류 ({UNIVERSITY_TYPES.length})
+              </button>
+            </div>
+
+            {(typeFilter === "all" || typeFilter === "high") && (
+              <div className="space-y-4">
+                <div className="flex items-center gap-2 border-b border-border pb-2.5">
+                  <School className="w-4 h-4 text-accent-ink" />
+                  <h2 className="font-kr text-lg font-bold text-ink">
+                    고등학교 종류 ({HIGH_SCHOOL_TYPES.length}개 유형)
+                  </h2>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {HIGH_SCHOOL_TYPES.map((item) => (
+                    <article
+                      key={item.id}
+                      className="rounded-xl border border-border bg-surface p-5 space-y-3 flex flex-col justify-between"
+                    >
+                      <div className="space-y-2.5">
+                        <div className="pb-2.5 border-b border-border">
+                          <h3 className="font-kr text-base font-bold text-ink">
+                            {item.title}
+                          </h3>
+                          <p className="font-kr text-xs text-ink-subtle mt-0.5">
+                            대표 예: {item.examples.join(" / ")}
                           </p>
                         </div>
-                        {q.claimed ? (
-                          <span className="font-kr text-xs font-bold text-[#6ee7b7] shrink-0">
-                            완료
-                          </span>
-                        ) : (
-                          <button
-                            type="button"
-                            disabled={!done || isGuest}
-                            onClick={(e) => void handleClaimQuest(q.id, e)}
-                            className="pixel-btn-primary px-2.5 py-1 text-[11px] shrink-0 disabled:opacity-45"
-                          >
-                            {isGuest
-                              ? "로그인"
-                              : done
-                                ? "받기"
-                                : `${q.progress}/${q.target}`}
-                          </button>
+                        <p className="font-kr text-xs sm:text-sm text-ink-secondary leading-relaxed">
+                          {item.summary}
+                        </p>
+                        <dl className="space-y-1.5 font-kr text-xs leading-relaxed">
+                          <div>
+                            <dt className="inline font-semibold text-ink">
+                              교육과정 · 운영:{" "}
+                            </dt>
+                            <dd className="inline text-ink-muted">
+                              {item.curriculumFocus}
+                            </dd>
+                          </div>
+                          <div>
+                            <dt className="inline font-semibold text-ink">
+                              선발 · 진학 경로:{" "}
+                            </dt>
+                            <dd className="inline text-ink-muted">
+                              {item.admissionRoute}
+                            </dd>
+                          </div>
+                          <div className="rounded-lg bg-accent-soft border border-accent-border px-3 py-2 text-ink-secondary">
+                            <dt className="inline font-semibold text-accent-ink">
+                              면접 평가 포인트:{" "}
+                            </dt>
+                            <dd className="inline">{item.interviewFocus}</dd>
+                          </div>
+                        </dl>
+                      </div>
+                      <div className="pt-1 flex justify-end">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSchoolFilter(item.level);
+                            setSchoolQuery(item.searchHintKeyword);
+                            setSection("schools");
+                          }}
+                          className="font-kr text-xs font-semibold text-accent-ink hover:underline"
+                        >
+                          해당 유형 학교 찾아보기 →
+                        </button>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {(typeFilter === "all" || typeFilter === "univ") && (
+              <div className="space-y-4">
+                <div className="flex items-center gap-2 border-b border-border pb-2.5">
+                  <GraduationCap className="w-4 h-4 text-accent-ink" />
+                  <h2 className="font-kr text-lg font-bold text-ink">
+                    대학교 종류 ({UNIVERSITY_TYPES.length}개 유형)
+                  </h2>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {UNIVERSITY_TYPES.map((item) => (
+                    <article
+                      key={item.id}
+                      className="rounded-xl border border-border bg-surface p-5 space-y-3 flex flex-col justify-between"
+                    >
+                      <div className="space-y-2.5">
+                        <div className="pb-2.5 border-b border-border">
+                          <h3 className="font-kr text-base font-bold text-ink">
+                            {item.title}
+                          </h3>
+                          <p className="font-kr text-xs text-ink-subtle mt-0.5">
+                            대표 예: {item.examples.join(" / ")}
+                          </p>
+                        </div>
+                        <p className="font-kr text-xs sm:text-sm text-ink-secondary leading-relaxed">
+                          {item.summary}
+                        </p>
+                        <dl className="space-y-1.5 font-kr text-xs leading-relaxed">
+                          <div>
+                            <dt className="inline font-semibold text-ink">
+                              교육과정 · 운영:{" "}
+                            </dt>
+                            <dd className="inline text-ink-muted">
+                              {item.curriculumFocus}
+                            </dd>
+                          </div>
+                          <div>
+                            <dt className="inline font-semibold text-ink">
+                              선발 · 진학 경로:{" "}
+                            </dt>
+                            <dd className="inline text-ink-muted">
+                              {item.admissionRoute}
+                            </dd>
+                          </div>
+                          <div className="rounded-lg bg-accent-soft border border-accent-border px-3 py-2 text-ink-secondary">
+                            <dt className="inline font-semibold text-accent-ink">
+                              면접 평가 포인트:{" "}
+                            </dt>
+                            <dd className="inline">{item.interviewFocus}</dd>
+                          </div>
+                        </dl>
+                      </div>
+                      <div className="pt-1 flex justify-end">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSchoolFilter(item.level);
+                            setSchoolQuery(item.searchHintKeyword);
+                            setSection("schools");
+                          }}
+                          className="font-kr text-xs font-semibold text-accent-ink hover:underline"
+                        >
+                          해당 유형 학교 찾아보기 →
+                        </button>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              </div>
+            )}
+          </section>
+        )}
+
+        {section === "schools" && (
+          <section className="space-y-6 animate-pg-fade-up">
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-border pb-5">
+              <div>
+                <h1 className="font-display text-2xl font-bold text-ink">
+                  전국 고등학교 · 대학교 탐색
+                </h1>
+                <p className="font-kr text-sm text-ink-muted mt-1">
+                  전국 교육기관의 위치, 인재상, 대표 프로그램과 주요 학과·계열을
+                  살펴보고 바로 모의면접을 시작할 수 있습니다.
+                </p>
+              </div>
+              <span className="font-mono-num text-xs text-ink-subtle shrink-0">
+                검색 결과 {combinedSchools.length}개교
+              </span>
+            </div>
+
+            {/* Expandable School Types Reference */}
+            <SchoolTypesPanel
+              initialLevel={schoolFilter === "univ" ? "univ" : "high"}
+              onQuickSearch={(kw, lv) => {
+                setSchoolFilter(lv);
+                setSchoolQuery(kw);
+              }}
+            />
+
+            {/* Search & Filters */}
+            <div className="space-y-3">
+              <div className="flex flex-col sm:flex-row gap-3">
+                <div className="relative flex-1">
+                  <Search className="w-4 h-4 text-ink-subtle absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={schoolQuery}
+                    onChange={(e) => setSchoolQuery(e.target.value)}
+                    placeholder="학교명 또는 줄임말 검색 (예: 전남외고, 외대부고, 가락고, 고대, 충남대)…"
+                    className="pg-input w-full pl-10 pr-4 py-2.5 font-kr text-sm"
+                  />
+                </div>
+                <div className="flex items-center gap-1 p-1 bg-surface-muted rounded-lg shrink-0">
+                  {(
+                    [
+                      { id: "all", label: "전체" },
+                      { id: "high", label: "고등학교" },
+                      { id: "univ", label: "대학교" },
+                    ] as const
+                  ).map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setSchoolFilter(tab.id)}
+                      className={`px-3 py-1.5 text-xs font-kr font-medium rounded-md transition-colors whitespace-nowrap ${
+                        schoolFilter === tab.id
+                          ? "bg-surface text-ink shadow-sm font-semibold"
+                          : "text-ink-subtle hover:text-ink"
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                {SCHOOL_REGIONS.map((reg) => {
+                  const active = regionFilter === reg.id;
+                  return (
+                    <button
+                      key={reg.id}
+                      type="button"
+                      onClick={() => setRegionFilter(reg.id)}
+                      className={`px-2.5 py-1 text-xs font-kr rounded-md border transition-colors ${
+                        active
+                          ? "border-accent bg-accent-soft text-accent-ink font-semibold"
+                          : "border-border bg-surface text-ink-muted hover:text-ink"
+                      }`}
+                    >
+                      {reg.label}
+                    </button>
+                  );
+                })}
+                {searchingOnline && (
+                  <span className="inline-flex items-center gap-1.5 text-xs font-kr text-accent-ink ml-2">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    전국 교육부 등록 학교 검색 중…
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {/* Results List */}
+            {combinedSchools.length === 0 ? (
+              <div className="py-12 text-center space-y-3 border border-dashed border-border-strong rounded-xl bg-surface">
+                <p className="font-kr text-sm text-ink-muted">
+                  {searchingOnline
+                    ? `“${schoolQuery}”에 해당하는 전국 학교를 찾고 있습니다…`
+                    : `“${schoolQuery}”에 해당하는 학교가 검색되지 않았습니다.`}
+                </p>
+                {!searchingOnline && (
+                  <p className="font-kr text-xs text-ink-subtle">
+                    정식 교명 두 글자 이상(예: 가락고, 경북대)을 입력하거나 지역
+                    필터를 ‘전체 지역’으로 맞춰 보세요.
+                  </p>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <div className="divide-y divide-border rounded-xl border border-border bg-surface overflow-hidden">
+                  {combinedSchools.slice(0, 80).map((school) => {
+                    const isOpen = expandedSchool === school.canonical;
+                    return (
+                      <div
+                        key={school.canonical}
+                        className="p-4 sm:p-5 space-y-3"
+                      >
+                        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                          <div className="space-y-1 min-w-0">
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                              <h2 className="font-kr text-base font-bold text-ink">
+                                {school.canonical}
+                              </h2>
+                              <span className="font-kr text-xs text-ink-subtle">
+                                {school.level === "high"
+                                  ? "고등학교"
+                                  : "대학교"}
+                                {school.category ? ` · ${school.category}` : ""}
+                              </span>
+                              <span className="inline-flex items-center gap-1 text-xs font-kr text-ink-muted">
+                                <MapPin className="w-3.5 h-3.5 text-accent-ink" />
+                                {school.shortLocation || school.location}
+                              </span>
+                            </div>
+                            {school.summary && (
+                              <p className="font-kr text-xs text-ink-muted leading-relaxed">
+                                {school.summary}
+                              </p>
+                            )}
+                          </div>
+
+                          <div className="flex items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExpandedSchool(
+                                  isOpen ? null : school.canonical,
+                                )
+                              }
+                              className="pg-btn px-3 py-1.5 text-xs font-kr"
+                            >
+                              특징 {isOpen ? "접기" : "자세히"}
+                              {isOpen ? (
+                                <ChevronUp className="w-3.5 h-3.5" />
+                              ) : (
+                                <ChevronDown className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onGoSetup(school)}
+                              className="pg-btn-primary px-3 py-1.5 text-xs font-kr"
+                            >
+                              면접 시작
+                              <ArrowRight className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+
+                        {isOpen && (
+                          <div className="pt-3 border-t border-border grid grid-cols-1 md:grid-cols-2 gap-4 text-xs font-kr">
+                            <div className="space-y-2">
+                              {school.talentProfile && (
+                                <div>
+                                  <p className="font-semibold text-ink">
+                                    인재상
+                                  </p>
+                                  <p className="text-ink-muted leading-relaxed mt-0.5">
+                                    {school.talentProfile}
+                                  </p>
+                                </div>
+                              )}
+                              <div>
+                                <p className="font-semibold text-ink">소재지</p>
+                                <p className="text-ink-muted mt-0.5">
+                                  {school.location}
+                                </p>
+                              </div>
+                            </div>
+
+                            <div className="space-y-2">
+                              {school.signaturePrograms &&
+                                school.signaturePrograms.length > 0 && (
+                                  <div>
+                                    <p className="font-semibold text-ink">
+                                      대표 교육·특색 프로그램
+                                    </p>
+                                    <p className="text-ink-muted leading-relaxed mt-0.5">
+                                      {school.signaturePrograms.join(" · ")}
+                                    </p>
+                                  </div>
+                                )}
+                              {school.departments &&
+                                school.departments.length > 0 && (
+                                  <div>
+                                    <p className="font-semibold text-ink">
+                                      {school.level === "high"
+                                        ? "중점 계열 · 트랙"
+                                        : "주요 모집 단위 · 학과"}
+                                    </p>
+                                    <p className="text-ink-muted leading-relaxed mt-0.5">
+                                      {school.departments.join(", ")}
+                                    </p>
+                                  </div>
+                                )}
+                              {school.keyFacts &&
+                                school.keyFacts.length > 0 && (
+                                  <div>
+                                    <p className="font-semibold text-ink">
+                                      주요 특징
+                                    </p>
+                                    <ul className="list-disc pl-4 space-y-0.5 text-ink-muted mt-0.5">
+                                      {school.keyFacts.map((fact, idx) => (
+                                        <li key={idx}>{fact}</li>
+                                      ))}
+                                    </ul>
+                                  </div>
+                                )}
+                            </div>
+                          </div>
                         )}
                       </div>
                     );
                   })}
                 </div>
-              </div>
 
-              {/* Right: Compact Weekly Admissions League */}
-              <div className="lg:col-span-6 pixel-box p-4 space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <PixelTrophy className="w-5 h-5 shrink-0" />
-                    <div className="min-w-0">
-                      <h3 className="font-kr text-sm font-bold text-[#ffd700] truncate">
-                        주간 입시 리그 ({league?.tierName ?? grade.title} 20인
-                        조)
-                      </h3>
-                      <p className="font-kr text-[11px] text-[#cfe0ff]">
-                        {league?.weekLabel ?? "매주 월요일 시작"}
-                      </p>
-                    </div>
-                  </div>
-                  {(league?.entries.length ?? 0) > 4 && (
+                {schoolQuery.trim().length === 0 && (
+                  <div className="flex justify-center pt-1">
                     <button
                       type="button"
-                      onClick={() => {
-                        playClick();
-                        setShowFullLeague((v) => !v);
-                      }}
-                      className="pixel-btn px-2.5 py-1 text-[11px] flex items-center gap-1 shrink-0"
+                      disabled={searchingOnline}
+                      onClick={() => setSchoolPage((p) => p + 1)}
+                      className="pg-btn px-4 py-2 text-xs font-kr"
                     >
-                      {showFullLeague ? (
+                      {searchingOnline ? (
                         <>
-                          접기 <ChevronUp className="w-3 h-3" />
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          학교 더 불러오는 중…
                         </>
                       ) : (
-                        <>
-                          전체 {league?.entries.length}명{" "}
-                          <ChevronDown className="w-3 h-3" />
-                        </>
+                        `전국 등록 학교 더 불러오기 (현재 ${combinedSchools.length}개교 표시)`
                       )}
                     </button>
-                  )}
-                </div>
-
-                {!league || league.entries.length === 0 ? (
-                  <p className="font-kr text-xs text-[#dce7ff] py-6 text-center bg-[#2a3f7a] border-2 border-[#6b84c9]">
-                    첫 면접을 완료하면 이번 주 월요일 리그에 등록됩니다!
-                  </p>
-                ) : (
-                  <div className="space-y-1.5 max-h-52 overflow-y-auto scrollbar-thin pr-1">
-                    {visibleLeagueEntries.map((entry) => {
-                      const bg = getBackgroundMeta(entry.bgId);
-                      return (
-                        <div
-                          key={entry.username}
-                          className={`px-3 py-2 border-2 flex items-center justify-between gap-2 ${
-                            entry.isMe ? "border-[#ffd700]" : "border-[#6b84c9]"
-                          }`}
-                          style={{ backgroundColor: bg.cardBg }}
-                        >
-                          <div className="flex items-center gap-2 min-w-0">
-                            <span
-                              className={`font-pixel text-[10px] w-6 shrink-0 ${
-                                entry.rank <= 3
-                                  ? "text-[#ffd700]"
-                                  : "text-[#dce7ff]"
-                              }`}
-                            >
-                              #{entry.rank}
-                            </span>
-                            <PixelAvatarById
-                              avatarId={entry.avatarId}
-                              className="w-5 h-5 shrink-0"
-                            />
-                            <span className="font-kr text-xs font-bold text-[#ffffff] truncate">
-                              {entry.username}
-                              {entry.isMe && (
-                                <span className="text-[#ffd700] ml-1">
-                                  (나)
-                                </span>
-                              )}
-                            </span>
-                          </div>
-                          <span className="font-pixel text-[10px] text-[#6ee7b7] tabular-nums shrink-0">
-                            {entry.weeklyXp} EXP
-                          </span>
-                        </div>
-                      );
-                    })}
                   </div>
                 )}
               </div>
-            </section>
-          </div>
+            )}
+          </section>
         )}
 
-        {/* ==================== SECTION: SHOP ==================== */}
-        {section === "shop" && (
-          <div className="space-y-5">
-            <div className="pixel-box-accent p-5 flex items-center justify-between gap-4 flex-wrap">
-              <div>
-                <h2 className="font-kr text-xl font-bold text-[#ffd700] flex items-center gap-2">
-                  <ShoppingBag className="w-5 h-5" />
-                  패스게이트 상점
-                </h2>
-                <p className="font-kr text-xs text-[#dce7ff] mt-1">
-                  코인으로 캐릭터·배경·칭호를 구매해 보세요. 운이 좋으면 비밀
-                  이스터에그 상품도 나타납니다!
-                </p>
-              </div>
-              <div className="flex items-center gap-2.5 flex-wrap">
-                <button
-                  type="button"
-                  onClick={() => {
-                    playClick();
-                    rollShopBanana();
-                  }}
-                  className="pixel-btn px-3 py-2 text-xs flex items-center gap-1.5"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  진열대 둘러보기
-                </button>
-                <div className="border-2 border-[#ffd700] bg-[#24366b] px-4 py-2 text-right">
-                  <p className="font-pixel text-[9px] text-[#cfe0ff]">
-                    MY COINS
-                  </p>
-                  <p className="font-pixel text-base text-[#ffd700] flex items-center gap-1.5 mt-0.5">
-                    <Coins className="w-4 h-4" />
-                    {self?.coins ?? 0}
-                  </p>
-                </div>
-              </div>
+        {section === "history" && (
+          <InterviewHistoryView
+            entries={historyEntries}
+            onDeleteEntry={handleDeleteHistory}
+            onStartInterview={() => onGoSetup()}
+            onOpenGrowth={() => setSection("growth")}
+          />
+        )}
+
+        {section === "growth" && (
+          <GrowthChartView
+            entries={historyEntries}
+            onStartInterview={() => onGoSetup()}
+            onOpenHistory={() => setSection("history")}
+          />
+        )}
+
+        {section === "guide" && (
+          <section className="space-y-8 animate-pg-fade-up">
+            <div className="border-b border-border pb-5">
+              <h1 className="font-display text-2xl font-bold text-ink">
+                답변 원칙과 예시
+              </h1>
+              <p className="font-kr text-sm text-ink-muted mt-1">
+                외워 둔 모범 답안보다 자기 경험을 조리 있게 풀어내는 연습이 실제
+                면접에서 가장 효과적입니다.
+              </p>
             </div>
 
-            {/* RARE EASTER EGG: LEGENDARY BANANA */}
-            {bananaInShop && (
-              <div className="border-3 border-[#fde047] bg-gradient-to-r from-[#614f18] via-[#4d5922] to-[#3f599e] p-5 shadow-[4px_4px_0px_#162047] flex flex-col md:flex-row items-center justify-between gap-4 animate-fade-in-up">
-                <div className="flex items-center gap-4">
-                  <div className="w-16 h-16 border-2 border-[#fde047] bg-[#24366b] flex items-center justify-center shrink-0">
-                    <PixelBanana className="w-12 h-12" />
+            <div className="divide-y divide-border border border-border rounded-xl bg-surface overflow-hidden">
+              {EVALUATION_CRITERIA.map((item) => (
+                <div
+                  key={item.index}
+                  className="p-6 grid grid-cols-1 md:grid-cols-12 gap-4 items-start"
+                >
+                  <div className="md:col-span-5 space-y-1.5">
+                    <span className="font-mono-num text-xs font-semibold text-accent-ink">
+                      {item.index}
+                    </span>
+                    <h2 className="font-kr text-base font-bold text-ink">
+                      {item.title}
+                    </h2>
+                    <p className="font-kr text-xs text-ink-muted leading-relaxed">
+                      {item.summary}
+                    </p>
                   </div>
-                  <div>
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="pixel-tag border-[#fde047] bg-[#fde047] text-[#18234a] text-[9px]">
-                        RARE EASTER EGG!
-                      </span>
-                      <span className="font-kr text-base font-bold text-[#fde047]">
-                        {EASTER_BANANA_ITEM.name}
-                      </span>
-                      {(self?.bananaCount ?? 0) > 0 && (
-                        <span className="font-pixel text-[10px] text-[#6ee7b7]">
-                          (보유 {self?.bananaCount}개)
-                        </span>
-                      )}
-                    </div>
-                    <p className="font-kr text-xs text-[#fef9c3] mt-1">
-                      {EASTER_BANANA_ITEM.description}
+                  <div className="md:col-span-7 rounded-lg bg-surface-muted border border-border p-4">
+                    <p className="font-kr text-[11px] font-medium text-ink-subtle mb-1">
+                      답변 예시
+                    </p>
+                    <p className="font-kr text-xs text-ink leading-relaxed">
+                      {item.example}
                     </p>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={(e) => void handleBuyItem(EASTER_BANANA_ITEM.id, e)}
-                  className="pixel-btn-primary px-5 py-3 text-xs shrink-0 flex items-center gap-1.5"
-                >
-                  <Coins className="w-4 h-4" />
-                  {EASTER_BANANA_ITEM.price.toLocaleString()} COIN 구매
-                </button>
-              </div>
-            )}
-
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {SHOP_CATALOG.map((item) => {
-                const owned = self?.ownedItems.includes(item.id) ?? false;
-                const equipped =
-                  (item.category === "avatar" &&
-                    self?.profile.avatarId === item.refId) ||
-                  (item.category === "background" &&
-                    self?.profile.bgId === item.refId) ||
-                  (item.category === "badge" &&
-                    self?.equippedBadge === item.refId);
-                const bgPreview =
-                  item.category === "background"
-                    ? BACKGROUND_CATALOG.find((b) => b.id === item.refId)
-                    : null;
-                const badgePreview =
-                  item.category === "badge"
-                    ? BADGE_CATALOG.find((b) => b.id === item.refId)
-                    : null;
-
-                return (
-                  <div
-                    key={item.id}
-                    className={`pixel-box p-4 flex flex-col justify-between gap-4 ${
-                      equipped ? "!border-[#ffd700]" : ""
-                    }`}
-                  >
-                    <div className="space-y-3">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="pixel-tag border-[#56d7ff] text-[#7de2ff] text-[9px]">
-                          {item.category === "avatar"
-                            ? "캐릭터"
-                            : item.category === "background"
-                              ? "배경"
-                              : "칭호"}
-                        </span>
-                        <span className="font-pixel text-xs text-[#ffd700] flex items-center gap-1">
-                          <Coins className="w-3.5 h-3.5" />
-                          {item.price}
-                        </span>
-                      </div>
-
-                      <div className="h-20 border-2 border-[#7d98e0] bg-[#24366b] flex items-center justify-center">
-                        {item.category === "avatar" ? (
-                          <PixelAvatarById
-                            avatarId={item.refId}
-                            className="w-14 h-14"
-                          />
-                        ) : bgPreview ? (
-                          <div
-                            className="w-full h-full flex items-center justify-center font-kr text-xs font-bold"
-                            style={{
-                              backgroundImage: bgPreview.pageBgCss,
-                              color: bgPreview.accentColor,
-                            }}
-                          >
-                            {bgPreview.name}
-                          </div>
-                        ) : badgePreview ? (
-                          <span
-                            className="pixel-tag text-xs"
-                            style={{
-                              borderColor: badgePreview.color,
-                              color: badgePreview.color,
-                            }}
-                          >
-                            <Crown className="w-3.5 h-3.5 mr-1" />
-                            {badgePreview.label}
-                          </span>
-                        ) : null}
-                      </div>
-
-                      <div>
-                        <p className="font-kr text-sm font-bold text-[#ffffff]">
-                          {item.name}
-                        </p>
-                        <p className="font-kr text-xs text-[#dce7ff] mt-1">
-                          {item.description}
-                        </p>
-                      </div>
-                    </div>
-
-                    {owned && item.category !== "consumable" ? (
-                      <button
-                        type="button"
-                        disabled={equipped}
-                        onClick={() => {
-                          if (item.category !== "consumable") {
-                            void handleEquipShopItem(item.category, item.refId);
-                          }
-                        }}
-                        className="pixel-btn w-full py-2 text-xs"
-                      >
-                        {equipped ? "장착 중" : "장착하기"}
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={(e) => void handleBuyItem(item.id, e)}
-                        className="pixel-btn-primary w-full py-2 text-xs"
-                      >
-                        {item.price} COIN 구매하기
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
+              ))}
             </div>
 
-            {/* 5-level milestone rewards preview */}
-            <div className="pixel-box p-4 space-y-3">
-              <div className="flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-[#ffd700]" />
-                <h3 className="font-kr text-sm font-bold text-[#ffffff]">
-                  5레벨 마일스톤 무료 해금 캐릭터
-                </h3>
-              </div>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                {AVATAR_CATALOG.filter(
-                  (a) => !a.shopPrice && a.minLevel > 1,
-                ).map((a) => {
-                  const ok = playerLevel >= a.minLevel;
-                  return (
-                    <div
-                      key={a.id}
-                      className={`p-3 border-2 flex items-center gap-2.5 ${
-                        ok
-                          ? "border-[#34d399] bg-[#1e5953]"
-                          : "border-[#7d98e0] bg-[#24366b] opacity-80"
-                      }`}
-                    >
-                      <PixelAvatarById avatarId={a.id} className="w-8 h-8" />
-                      <div>
-                        <p className="font-kr text-xs font-bold text-[#ffffff]">
-                          {a.name}
-                        </p>
-                        <p className="font-pixel text-[9px] text-[#ffd700]">
-                          LV.{a.minLevel} {ok ? "해금" : "잠김"}
-                        </p>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
+            <div className="pt-2 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+              <p className="font-kr text-xs text-ink-muted">
+                입력하신 자기소개서는 질문 생성 직후 파기되며 서버에 저장되지
+                않습니다.
+              </p>
+              <button
+                type="button"
+                onClick={() => onGoSetup()}
+                className="pg-btn-primary px-5 py-2.5 text-xs shrink-0"
+              >
+                면접 시작하기
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
             </div>
-          </div>
-        )}
-
-        {/* ==================== SECTION: MINI-GAMES ==================== */}
-        {section === "minigame" && (
-          <div className="space-y-5">
-            {!activeGame ? (
-              <>
-                <div className="pixel-box-accent p-5">
-                  <h2 className="font-kr text-xl font-bold text-[#ffd700] flex items-center gap-2">
-                    <Gamepad2 className="w-5 h-5" />
-                    면접 트레이닝 미니게임
-                  </h2>
-                  <p className="font-kr text-xs text-[#dce7ff] mt-1">
-                    두괄식 어휘력과 5초 압박 순발력을 기르고 경험치와 코인을
-                    얻으세요.
-                  </p>
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                  <div className="pixel-box p-6 space-y-4 flex flex-col justify-between">
-                    <div className="space-y-2">
-                      <span className="pixel-tag border-[#34d399] text-[#6ee7b7] text-[9px]">
-                        GAME 01 · VOCAB CLINIC
-                      </span>
-                      <h3 className="font-kr text-lg font-bold text-[#ffffff]">
-                        두괄식 어휘 클리닉
-                      </h3>
-                      <p className="font-kr text-xs text-[#dce7ff] leading-relaxed">
-                        감점당하는 추상적 말투를 보고 입학사정관이 선호하는
-                        두괄식·수치 기반 표현을 골라내세요! (
-                        {VOCAB_QUESTIONS.length}라운드)
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => startMiniGame("vocab")}
-                      className="pixel-btn-primary w-full py-3 text-sm flex items-center justify-center gap-2"
-                    >
-                      <Zap className="w-4 h-4" />
-                      어휘 클리닉 시작
-                    </button>
-                  </div>
-
-                  <div className="pixel-box p-6 space-y-4 flex flex-col justify-between">
-                    <div className="space-y-2">
-                      <span className="pixel-tag border-[#ff6b8b] text-[#ff9eb3] text-[9px]">
-                        GAME 02 · 5SEC SHIELD
-                      </span>
-                      <h3 className="font-kr text-lg font-bold text-[#ffffff]">
-                        5초 압박 쉴드 방어
-                      </h3>
-                      <p className="font-kr text-xs text-[#dce7ff] leading-relaxed">
-                        날카로운 압박 질문이 날아옵니다! 5초 안에 가장 논리적인
-                        방어 카드를 선택하세요! ({PRESSURE_ROUNDS.length}라운드)
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => startMiniGame("pressure")}
-                      className="pixel-btn-primary w-full py-3 text-sm flex items-center justify-center gap-2"
-                    >
-                      <Shield className="w-4 h-4" />
-                      압박 방어 시작
-                    </button>
-                  </div>
-                </div>
-              </>
-            ) : gameDone ? (
-              <div className="pixel-box-accent p-8 text-center space-y-4 max-w-xl mx-auto">
-                <Trophy className="w-12 h-12 text-[#ffd700] mx-auto" />
-                <h3 className="font-pixel text-base text-[#ffd700]">
-                  TRAINING COMPLETE!
-                </h3>
-                <p className="font-kr text-lg font-bold text-[#ffffff]">
-                  점수: {gameDone.score} / {gameDone.maxScore} 정답
-                </p>
-                <p className="font-pixel text-xs text-[#6ee7b7]">
-                  +{gameDone.rewardXp} EXP · +{gameDone.rewardCoins} COIN
-                </p>
-                <div className="flex items-center justify-center gap-3 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => startMiniGame(activeGame)}
-                    className="pixel-btn-primary px-5 py-2.5 text-xs"
-                  >
-                    다시 하기
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      playClick();
-                      setActiveGame(null);
-                      setGameDone(null);
-                    }}
-                    className="pixel-btn px-5 py-2.5 text-xs"
-                  >
-                    목록으로
-                  </button>
-                </div>
-              </div>
-            ) : activeGame === "vocab" ? (
-              (() => {
-                const q = VOCAB_QUESTIONS[roundIdx]!;
-                return (
-                  <div className="pixel-box p-6 space-y-5 max-w-3xl mx-auto">
-                    <div className="flex items-center justify-between">
-                      <span className="font-pixel text-xs text-[#ffd700]">
-                        ROUND {roundIdx + 1} / {VOCAB_QUESTIONS.length}
-                      </span>
-                      <span className="font-pixel text-xs text-[#6ee7b7]">
-                        SCORE {gameScore}
-                      </span>
-                    </div>
-                    <div className="border-2 border-[#7d98e0] bg-[#24366b] p-4 space-y-1.5">
-                      <p className="font-kr text-xs text-[#cfe0ff]">
-                        상황: {q.context}
-                      </p>
-                      <p className="font-kr text-base font-bold text-[#ff9eb3]">
-                        교정할 답변: {q.weakPhrase}
-                      </p>
-                    </div>
-                    <div className="space-y-2.5">
-                      {q.options.map((opt, idx) => {
-                        const revealed = selectedChoice !== null;
-                        const isAns = idx === q.answerIdx;
-                        const isPicked = idx === selectedChoice;
-                        return (
-                          <button
-                            key={idx}
-                            type="button"
-                            disabled={revealed}
-                            onClick={(e) => submitVocabChoice(idx, e)}
-                            className={`w-full text-left p-3.5 border-2 font-kr text-sm transition-colors ${
-                              revealed
-                                ? isAns
-                                  ? "border-[#34d399] bg-[#1e5953] text-[#6ee7b7]"
-                                  : isPicked
-                                    ? "border-[#ff6b8b] bg-[#5c2749] text-[#ff9eb3]"
-                                    : "border-[#5d73b3] bg-[#24366b] opacity-60"
-                                : "border-[#7d98e0] bg-[#24366b] hover:border-[#ffd700]"
-                            }`}
-                          >
-                            {opt}
-                          </button>
-                        );
-                      })}
-                    </div>
-                    {selectedChoice !== null && (
-                      <div className="border-2 border-[#ffd700] bg-[#4663b0] p-4 flex items-center justify-between gap-3 flex-wrap">
-                        <p className="font-kr text-xs text-[#ffffff]">
-                          💡 {q.tip}
-                        </p>
-                        <button
-                          type="button"
-                          onClick={advanceMiniGame}
-                          className="pixel-btn-primary px-4 py-2 text-xs shrink-0"
-                        >
-                          {roundIdx + 1 >= VOCAB_QUESTIONS.length
-                            ? "결과 보기"
-                            : "다음 문제 →"}
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                );
-              })()
-            ) : (
-              (() => {
-                const r = PRESSURE_ROUNDS[roundIdx]!;
-                return (
-                  <div className="pixel-box p-6 space-y-5 max-w-3xl mx-auto">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-pixel text-xs text-[#ffd700]">
-                        SHIELD {roundIdx + 1} / {PRESSURE_ROUNDS.length}
-                      </span>
-                      <span
-                        className={`font-pixel text-sm flex items-center gap-1 ${
-                          pressureTimer <= 2
-                            ? "text-[#ff9eb3] animate-pixel-blink"
-                            : "text-[#7de2ff]"
-                        }`}
-                      >
-                        <Timer className="w-4 h-4" />
-                        {pressureTimer}s
-                      </span>
-                      <span className="font-pixel text-xs text-[#6ee7b7]">
-                        SCORE {gameScore}
-                      </span>
-                    </div>
-                    <div className="border-2 border-[#ff6b8b] bg-[#5c2749] p-4">
-                      <p className="font-pixel text-[10px] text-[#ff9eb3] mb-1">
-                        PRESSURE ATTACK!
-                      </p>
-                      <p className="font-kr text-base font-bold text-[#ffffff]">
-                        {r.attack}
-                      </p>
-                    </div>
-                    <div className="space-y-2.5">
-                      {r.options.map((opt, idx) => {
-                        const revealed = selectedChoice !== null;
-                        const isAns = idx === r.bestIdx;
-                        const isPicked = idx === selectedChoice;
-                        return (
-                          <button
-                            key={idx}
-                            type="button"
-                            disabled={revealed}
-                            onClick={(e) => submitPressureChoice(idx, e)}
-                            className={`w-full text-left p-3.5 border-2 font-kr text-sm transition-colors ${
-                              revealed
-                                ? isAns
-                                  ? "border-[#34d399] bg-[#1e5953] text-[#6ee7b7]"
-                                  : isPicked
-                                    ? "border-[#ff6b8b] bg-[#5c2749] text-[#ff9eb3]"
-                                    : "border-[#5d73b3] bg-[#24366b] opacity-60"
-                                : "border-[#7d98e0] bg-[#24366b] hover:border-[#ffd700]"
-                            }`}
-                          >
-                            {opt}
-                          </button>
-                        );
-                      })}
-                    </div>
-                    {selectedChoice !== null && (
-                      <div className="border-2 border-[#ffd700] bg-[#4663b0] p-4 flex items-center justify-between gap-3 flex-wrap">
-                        <p className="font-kr text-xs text-[#ffffff]">
-                          🛡️ {r.reason}
-                        </p>
-                        <button
-                          type="button"
-                          onClick={advanceMiniGame}
-                          className="pixel-btn-primary px-4 py-2 text-xs shrink-0"
-                        >
-                          {roundIdx + 1 >= PRESSURE_ROUNDS.length
-                            ? "결과 보기"
-                            : "다음 공격 →"}
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                );
-              })()
-            )}
-          </div>
+          </section>
         )}
       </main>
 
-      {/* FIRST-VISIT MINI TUTORIAL MODAL */}
-      {showTutorial && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#162047]/80 px-4 py-6"
-          role="dialog"
-          aria-modal="true"
-          aria-label="패스게이트 안내 튜토리얼"
-        >
-          <div className="pixel-box-accent w-full max-w-md p-6 space-y-5 animate-fade-in-up">
-            <div className="flex items-center justify-between">
-              <span className="pixel-tag border-[#56d7ff] text-[#7de2ff] text-[9px]">
-                {TUTORIAL_STEPS[tutorialStep]!.badge}
-              </span>
-              <button
-                type="button"
-                onClick={closeTutorial}
-                className="font-kr text-xs text-[#cfe0ff] hover:text-white"
+      {/* Editorial Footer with Inquiry Contact */}
+      <footer className="border-t border-border bg-surface/60 mt-8">
+        <div className="max-w-6xl mx-auto px-6 py-8 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <PassgateLogo size={20} />
+            <p className="font-kr text-xs text-ink-subtle">
+              입력하신 자기소개서는 질문 생성 직후 파기되며 서버에 저장되지
+              않습니다.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="text-left sm:text-right">
+              <p className="font-kr text-[11px] font-semibold text-ink-secondary">
+                문의하기 (오류 제보 · 학교 등록 요청)
+              </p>
+              <a
+                href={`mailto:${INQUIRY_EMAIL}?subject=${encodeURIComponent("[passgate] 문의사항")}`}
+                className="inline-flex items-center gap-1.5 font-mono-num text-xs text-accent-ink hover:underline mt-0.5"
               >
-                건너뛰기 ✕
-              </button>
+                <Mail className="w-3.5 h-3.5" />
+                {INQUIRY_EMAIL}
+              </a>
             </div>
-
-            <div className="flex items-start gap-4">
-              <div className="border-2 border-[#ffd700] bg-[#24366b] p-2 shrink-0">
-                <PixelCharacter
-                  mood={TUTORIAL_STEPS[tutorialStep]!.mood}
-                  className="w-12 h-12"
-                />
-              </div>
-              <div className="space-y-1.5">
-                <h3 className="font-kr text-base font-bold text-[#ffd700]">
-                  {TUTORIAL_STEPS[tutorialStep]!.title}
-                </h3>
-                <p className="font-kr text-xs text-[#f8fafc] leading-relaxed">
-                  {TUTORIAL_STEPS[tutorialStep]!.body}
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-center justify-between pt-1">
-              <div className="flex items-center gap-1.5">
-                {TUTORIAL_STEPS.map((_, idx) => (
-                  <span
-                    key={idx}
-                    className={`w-2.5 h-2.5 border border-[#162047] ${
-                      idx === tutorialStep ? "bg-[#ffd700]" : "bg-[#24366b]"
-                    }`}
-                  />
-                ))}
-              </div>
-              <div className="flex items-center gap-2">
-                {tutorialStep > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      playClick();
-                      setTutorialStep((s) => Math.max(0, s - 1));
-                    }}
-                    className="pixel-btn px-3 py-1.5 text-xs"
-                  >
-                    이전
-                  </button>
-                )}
-                {tutorialStep + 1 < TUTORIAL_STEPS.length ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      playClick();
-                      setTutorialStep((s) => s + 1);
-                    }}
-                    className="pixel-btn-primary px-4 py-1.5 text-xs"
-                  >
-                    다음 →
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={closeTutorial}
-                    className="pixel-btn-primary px-4 py-1.5 text-xs"
-                  >
-                    시작하기!
-                  </button>
-                )}
-              </div>
-            </div>
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(INQUIRY_EMAIL);
+                  setCopiedEmail(true);
+                  window.setTimeout(() => setCopiedEmail(false), 2000);
+                } catch {
+                  /* ignore */
+                }
+              }}
+              className="pg-btn px-3 py-1.5 text-xs font-kr shrink-0"
+            >
+              {copiedEmail ? (
+                <>
+                  <Check className="w-3.5 h-3.5 text-success" />
+                  복사됨
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3.5 h-3.5 text-ink-muted" />
+                  이메일 복사
+                </>
+              )}
+            </button>
           </div>
         </div>
+      </footer>
+
+      {section === "overview" && (
+        <ScrollTutorialDock
+          activeStep={tutorialStep}
+          scrollProgress={tutorialProgress}
+          isScrolled={tutorialVisible}
+          dismissed={tutorialDismissed}
+          onDismiss={() => setTutorialDismissed(true)}
+          onReopen={() => setTutorialDismissed(false)}
+          onSelectStep={scrollToTutorialStep}
+          onStartSetup={() => onGoSetup()}
+        />
       )}
     </div>
   );

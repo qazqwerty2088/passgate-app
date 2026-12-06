@@ -1,4 +1,15 @@
-import type { InterviewLevel, SchoolBriefing } from "@/lib/passgate/types";
+import type {
+  InterviewLevel,
+  PreselectedSchool,
+  SchoolBriefing,
+} from "./types.ts";
+import { EXTRA_SCHOOL_DIRECTORY } from "./schoolDirectoryData.ts";
+import type { SchoolDirectoryItem } from "./schoolDirectoryData.ts";
+import {
+  expandAbbreviationVariants,
+  normalizeSchoolText,
+  scoreSchoolMatch,
+} from "./schoolAbbrev.ts";
 
 type KnownSchoolEntry = {
   canonical: string;
@@ -6,9 +17,13 @@ type KnownSchoolEntry = {
   level: InterviewLevel;
   category: string;
   location: string;
+  shortLocation?: string;
   locationKeywords: string[];
   wrongLocationKeywords: string[];
   summary: string;
+  talentProfile?: string;
+  departments?: string[];
+  signaturePrograms?: string[];
   keyFacts: string[];
   commonMisconceptions: string[];
   signatureKeywords: string[];
@@ -21,7 +36,22 @@ type KnownSchoolEntry = {
 const KNOWN_SCHOOLS: KnownSchoolEntry[] = [
   {
     canonical: "서울대학교",
-    aliases: ["서울대", "서울대학교", "snu"],
+    aliases: ["서울대", "설대", "서울대학교", "snu"],
+    talentProfile:
+      "기초학문 소양을 바탕으로 스스로 문제를 정의하고 다학제 융합 탐구를 수행하는 선도적 지식인",
+    departments: [
+      "자유전공학부",
+      "학부대학(광역)",
+      "컴퓨터공학부",
+      "경제학부",
+      "의예과",
+      "첨단융합학부",
+    ],
+    signaturePrograms: [
+      "학부대학 학생설계전공",
+      "관악 학부생 연구 지원(UR)",
+      "자유전공학부 주제탐구세미나",
+    ],
     level: "univ",
     category: "국립 종합대학교",
     location: "서울특별시 관악구 (관악캠퍼스) · 종로구 (연건캠퍼스)",
@@ -77,7 +107,21 @@ const KNOWN_SCHOOLS: KnownSchoolEntry[] = [
   },
   {
     canonical: "연세대학교",
-    aliases: ["연세대", "연세대학교", "yonsei"],
+    aliases: ["연세대", "연대", "연세대학교", "yonsei"],
+    talentProfile:
+      "진리·자유의 연세 정신을 바탕으로 공동체와 소통하며 창의적으로 도전하는 글로벌 리더",
+    departments: [
+      "언더우드국제대학(UIC)",
+      "인공지능학과",
+      "시스템반도체공학과",
+      "경영학과",
+      "글로벌인재학부",
+    ],
+    signaturePrograms: [
+      "송도 국제캠퍼스 RC(Residential College)",
+      "Y-RC 자기주도 프로젝트",
+      "학부융합연구(UROP)",
+    ],
     level: "univ",
     category: "사립 종합대학교",
     location: "서울특별시 서대문구 신촌 (신촌캠퍼스) · 인천 송도 (국제캠퍼스)",
@@ -124,7 +168,21 @@ const KNOWN_SCHOOLS: KnownSchoolEntry[] = [
   },
   {
     canonical: "고려대학교",
-    aliases: ["고려대", "고려대학교", "korea univ"],
+    aliases: ["고려대", "고대", "고려대학교", "korea univ"],
+    talentProfile:
+      "자유·정의·진리의 교훈 아래 사회적 책임을 실천하고 개척적 지성을 발휘하는 인재",
+    departments: [
+      "사이버국방학과",
+      "반도체공학과",
+      "스마트모빌리티학부",
+      "자유전공학부",
+      "정치외교학과",
+    ],
+    signaturePrograms: [
+      "SK미래관 크림슨 브레인 랩",
+      "KU 학부생 연구프로그램",
+      "유연학기·융합전공 트랙",
+    ],
     level: "univ",
     category: "사립 종합대학교",
     location: "서울특별시 성북구 안암동 (서울캠퍼스) · 세종시 (세종캠퍼스)",
@@ -165,6 +223,18 @@ const KNOWN_SCHOOLS: KnownSchoolEntry[] = [
   {
     canonical: "KAIST (한국과학기술원)",
     aliases: ["카이스트", "kaist", "한국과학기술원"],
+    talentProfile:
+      "실패를 두려워하지 않는 C-Project(창의·도전·배려) 기반의 글로벌 과학기술 혁신가",
+    departments: [
+      "무학과 입학 후 전산·전기전자·기계·물리·수리과학 등 자유 선택",
+      "반도체시스템공학과(계약)",
+      "융합인재학부",
+    ],
+    signaturePrograms: [
+      "URP(학부생 연구참여)",
+      "1학년 무학과 새내기과정학부",
+      "창업원 E*5 창업 프로그램",
+    ],
     level: "univ",
     category: "이공계 특성화 국립연구중심대학",
     location:
@@ -278,7 +348,7 @@ const KNOWN_SCHOOLS: KnownSchoolEntry[] = [
   },
   {
     canonical: "한양대학교",
-    aliases: ["한양대", "한양대학교", "hanyang"],
+    aliases: ["한양대", "한대", "한양대학교", "hanyang"],
     level: "univ",
     category: "사립 종합대학교",
     location: "서울특별시 성동구 (서울캠퍼스) · 경기도 안산시 (ERICA캠퍼스)",
@@ -335,7 +405,7 @@ const KNOWN_SCHOOLS: KnownSchoolEntry[] = [
   },
   {
     canonical: "중앙대학교",
-    aliases: ["중앙대", "중앙대학교", "cau"],
+    aliases: ["중앙대", "중대", "중앙대학교", "cau"],
     level: "univ",
     category: "사립 종합대학교",
     location:
@@ -465,7 +535,7 @@ const KNOWN_SCHOOLS: KnownSchoolEntry[] = [
   },
   {
     canonical: "부산대학교",
-    aliases: ["부산대", "부산대학교", "pnu"],
+    aliases: ["부산대", "부대", "부산대학교", "pnu"],
     level: "univ",
     category: "거점 국립 종합대학교",
     location: "부산광역시 금정구 장전동 (부산캠퍼스) · 양산 · 밀양",
@@ -482,7 +552,7 @@ const KNOWN_SCHOOLS: KnownSchoolEntry[] = [
   },
   {
     canonical: "경북대학교",
-    aliases: ["경북대", "경북대학교", "knu"],
+    aliases: ["경북대", "경대", "경북대학교", "knu"],
     level: "univ",
     category: "거점 국립 종합대학교",
     location: "대구광역시 북구 산격동 (대구캠퍼스) · 상주캠퍼스",
@@ -503,6 +573,14 @@ const KNOWN_SCHOOLS: KnownSchoolEntry[] = [
   {
     canonical: "하나고등학교",
     aliases: ["하나고", "하나고등학교"],
+    talentProfile:
+      "지·덕·체를 겸비하고 스스로 과목을 설계하며 공동체 속에서 성장하는 자율적 인재",
+    departments: ["무계열·무학년 선택형 교육과정"],
+    signaturePrograms: [
+      "1인 2기(예술·체육 필수 이수)",
+      "학점제형 수강신청 개방 교육과정",
+      "과제연구·학술제",
+    ],
     level: "high",
     category: "전국단위 자율형 사립고등학교",
     location: "서울특별시 은평구 진관동 (은평뉴타운)",
@@ -742,6 +820,14 @@ const KNOWN_SCHOOLS: KnownSchoolEntry[] = [
   {
     canonical: "용인외대부고",
     aliases: ["외대부고", "용인외대부고", "용인한국외국어대학교부설고등학교"],
+    talentProfile:
+      "인문·자연의 경계를 넘어 스스로 탐구 주제를 설계하는 글로벌 융합 인재",
+    departments: ["인문사회과정", "자연과학과정", "국제과정"],
+    signaturePrograms: [
+      "RT(Research Team)",
+      "ARC(Academic Research Club)",
+      "1인 1기",
+    ],
     level: "high",
     category: "전국단위 자율형 사립고등학교",
     location: "경기도 용인시 처인구 모현읍",
@@ -773,39 +859,481 @@ const KNOWN_SCHOOLS: KnownSchoolEntry[] = [
       },
     ],
   },
+  {
+    canonical: "UNIST (울산과학기술원)",
+    aliases: ["유니스트", "unist", "울산과학기술원", "울산과기원"],
+    talentProfile: "인류의 삶에 공헌하는 융합형 과학기술 창의 인재",
+    departments: ["이공계열 무학과", "경영계열", "반도체공학과"],
+    signaturePrograms: ["100% 영어강의", "학부생 연구인턴십", "창업·산학 트랙"],
+    level: "univ",
+    category: "이공계 특성화 국립연구중심대학",
+    location: "울산광역시 울주군 언양읍",
+    locationKeywords: ["울산", "울주", "언양"],
+    wrongLocationKeywords: ["대전", "포항", "서울", "부산", "광주", "대구"],
+    summary:
+      "울산에 위치한 과기원으로, 전원 100% 영어강의와 무학과 입학·학제 간 융합 연구가 특징입니다.",
+    keyFacts: [
+      "캠퍼스는 울산광역시 울주군에 있으며 수시 6회 지원 제한 예외가 적용되는 4대 과기원 중 하나입니다.",
+      "입학 후 이공·경영 계열 트랙 및 융합 전공을 유연하게 설계할 수 있습니다.",
+    ],
+    commonMisconceptions: [
+      "위치(울산)를 대전(KAIST)이나 포항(POSTECH)과 혼동하는 사례가 흔합니다.",
+    ],
+    signatureKeywords: ["울산", "울주", "영어강의", "융합", "과기원", "무학과"],
+    forbiddenMismatches: [],
+  },
+  {
+    canonical: "GIST (광주과학기술원)",
+    aliases: ["지스트", "gist", "광주과학기술원", "광주과기원"],
+    talentProfile: "자유로운 기초과학 탐구와 이공학 융합 역량을 갖춘 연구 인재",
+    departments: [
+      "기초교육학부(무학과)",
+      "전기전자컴퓨터",
+      "신소재",
+      "생명과학",
+    ],
+    signaturePrograms: [
+      "칼텍(Caltech) 연계 교육",
+      "G-SURF 학부연구",
+      "무학과 리버럴 아츠",
+    ],
+    level: "univ",
+    category: "이공계 특성화 국립연구중심대학",
+    location: "광주광역시 북구 오룡동",
+    locationKeywords: ["광주", "오룡", "북구"],
+    wrongLocationKeywords: ["대전", "울산", "포항", "서울", "부산", "대구"],
+    summary:
+      "광주광역시에 위치한 과기원으로, Caltech 협력 모델 기반의 소수정예 기초과학·리버럴아츠 융합 교육이 특징입니다.",
+    keyFacts: [
+      "캠퍼스는 광주광역시 북구에 있으며 1~2학년 기초교육학부 후 전공을 선언합니다.",
+    ],
+    commonMisconceptions: ["경기도 광주시가 아니라 광주광역시에 위치합니다."],
+    signatureKeywords: ["광주", "지스트", "기초교육학부", "칼텍", "소수정예"],
+    forbiddenMismatches: [],
+  },
+  {
+    canonical: "한영외국어고등학교",
+    aliases: ["한영외고", "한영외국어고", "한영외국어고등학교"],
+    talentProfile: "국제 감각과 인문사회적 통찰을 갖춘 글로벌 소통 인재",
+    departments: [
+      "영어과",
+      "중국어과",
+      "일본어과",
+      "독일어과",
+      "프랑스어과",
+      "스페인어과",
+    ],
+    signaturePrograms: [
+      "전공어 심화·원서토론",
+      "유네스코·모의유엔 활동",
+      "진로탐구 논문집",
+    ],
+    level: "high",
+    category: "사립 외국어고등학교 (특목고)",
+    location: "서울특별시 강동구 상일동",
+    locationKeywords: ["강동", "상일", "서울", "고덕"],
+    wrongLocationKeywords: ["광진", "은평", "강남", "부산", "대전"],
+    summary:
+      "서울 강동구에 위치한 외고로, 전공어 심화와 인문·사회 융합 탐구 및 진로 연계 동아리 활동이 특징입니다.",
+    keyFacts: [
+      "위치: 서울특별시 강동구 상일동에 있습니다.",
+      "특목고(외고)로서 어학 전공별 전문교과와 인문사회 탐구 과정을 운영합니다.",
+    ],
+    commonMisconceptions: [
+      "광진구(대원외고)나 노원구와 위치를 혼동하는 경우가 있습니다.",
+    ],
+    signatureKeywords: ["강동", "상일", "전공어", "외고", "인문", "토론"],
+    forbiddenMismatches: [],
+  },
 ];
 
-function normalizeText(text: string): string {
-  return text.toLowerCase().replace(/[\s·\-()]/g, "");
+export function deriveShortLocation(location: string): string {
+  const firstPart = location.split("·")[0]?.split("(")[0]?.trim() ?? location;
+  const simplified = firstPart
+    .replace("전남광주통합특별시", "전남")
+    .replace("서울특별시", "서울")
+    .replace("부산광역시", "부산")
+    .replace("대구광역시", "대구")
+    .replace("인천광역시", "인천")
+    .replace("광주광역시", "광주")
+    .replace("대전광역시", "대전")
+    .replace("울산광역시", "울산")
+    .replace("세종특별자치시", "세종")
+    .replace("강원특별자치도", "강원")
+    .replace("전북특별자치도", "전북")
+    .replace("경기도", "경기")
+    .replace("충청북도", "충북")
+    .replace("충청남도", "충남")
+    .replace("전라남도", "전남")
+    .replace("경상북도", "경북")
+    .replace("경상남도", "경남")
+    .replace("제주특별자치도", "제주");
+  const tokens = simplified.split(/\s+/).filter(Boolean);
+  return tokens.slice(0, 2).join(" ") || simplified;
 }
 
-export function findKnownSchool(schoolName: string): KnownSchoolEntry | null {
-  const norm = normalizeText(schoolName);
+export type SchoolRegion =
+  | "all"
+  | "서울"
+  | "경기·인천"
+  | "충청·대전·세종"
+  | "영남"
+  | "호남"
+  | "강원·제주";
+
+export const SCHOOL_REGIONS: { id: SchoolRegion; label: string }[] = [
+  { id: "all", label: "전체 지역" },
+  { id: "서울", label: "서울" },
+  { id: "경기·인천", label: "경기·인천" },
+  { id: "충청·대전·세종", label: "충청·대전·세종" },
+  { id: "영남", label: "부산·대구·울산·경상" },
+  { id: "호남", label: "광주·전라" },
+  { id: "강원·제주", label: "강원·제주" },
+];
+
+export function getSchoolRegion(
+  location: string,
+): Exclude<SchoolRegion, "all"> {
+  const loc = location.replace(/\s+/g, "");
+  if (
+    /전남광주|전남|광주|전북|전라북|전라남|전주|익산|나주|광양|목포|순천|여수|군산/.test(
+      loc,
+    )
+  ) {
+    return "호남";
+  }
+  if (
+    loc.startsWith("서울") ||
+    /서울특별시|종로구|강남구|서초구|관악구|성북구|서대문구|마포구|광진구|동대문구|은평구|노원구|강동구|도봉구|중구|성동구|동작구|강북구/.test(
+      loc,
+    )
+  ) {
+    return "서울";
+  }
+  if (
+    /경기|경기도|인천|수원|용인|성남|분당|안산|고양|부천|안양|시흥|화성|동탄|의정부|안성/.test(
+      loc,
+    )
+  ) {
+    return "경기·인천";
+  }
+  if (/대전|세종|충북|충청북|충남|충청남|청주|천안|아산|공주|충주/.test(loc)) {
+    return "충청·대전·세종";
+  }
+  if (
+    /부산|대구|울산|경북|경상북|경남|경상남|포항|진주|창원|구미|경산|김천|울주/.test(
+      loc,
+    )
+  ) {
+    return "영남";
+  }
+  if (/강원|제주|춘천|원주|횡성|삼척/.test(loc)) {
+    return "강원·제주";
+  }
+  return "서울";
+}
+
+function toDirectoryItem(entry: KnownSchoolEntry): SchoolDirectoryItem {
+  return {
+    ...entry,
+    shortLocation: entry.shortLocation ?? deriveShortLocation(entry.location),
+  };
+}
+
+export const ALL_SCHOOLS: SchoolDirectoryItem[] = (() => {
+  const map = new Map<string, SchoolDirectoryItem>();
+  for (const e of KNOWN_SCHOOLS) {
+    map.set(e.canonical, toDirectoryItem(e));
+  }
+  for (const e of EXTRA_SCHOOL_DIRECTORY) {
+    if (!map.has(e.canonical)) {
+      map.set(e.canonical, e);
+    }
+  }
+  return Array.from(map.values());
+})();
+
+const runtimeSchoolMap = new Map<string, SchoolDirectoryItem>();
+
+export function preselectedToDirectoryItem(
+  s: PreselectedSchool,
+): SchoolDirectoryItem {
+  const cleanCanon = s.canonical.trim();
+  const loc = s.location?.trim() || "대한민국";
+  const shortLoc = s.shortLocation?.trim() || deriveShortLocation(loc);
+  const autoAliases = Array.from(
+    new Set(
+      [
+        cleanCanon,
+        cleanCanon.split("(")[0]?.trim() ?? cleanCanon,
+        cleanCanon.replace(/등학교$/, "고"),
+        cleanCanon.replace(/등학교$/, ""),
+        cleanCanon.replace(/학교$/, ""),
+      ].filter((x) => x.length >= 2),
+    ),
+  );
+  return {
+    canonical: cleanCanon,
+    aliases: autoAliases,
+    level: s.level,
+    category:
+      s.category?.trim() || (s.level === "high" ? "고등학교" : "대학교"),
+    location: loc,
+    shortLocation: shortLoc,
+    locationKeywords: shortLoc.split(/\s+/).filter((t) => t.length >= 2),
+    wrongLocationKeywords: [],
+    summary:
+      s.summary?.trim() ||
+      `${cleanCanon}(${shortLoc})의 교육과정과 인재상을 중심으로 지원자의 역량을 평가합니다.`,
+    ...(s.talentProfile?.trim()
+      ? { talentProfile: s.talentProfile.trim() }
+      : {}),
+    ...(s.departments?.length ? { departments: s.departments } : {}),
+    ...(s.signaturePrograms?.length
+      ? { signaturePrograms: s.signaturePrograms }
+      : {}),
+    keyFacts:
+      s.keyFacts && s.keyFacts.length > 0
+        ? s.keyFacts
+        : [`${cleanCanon}은(는) ${loc}에 소재한 정규 교육기관입니다.`],
+    commonMisconceptions: [],
+    signatureKeywords: [
+      ...(s.signaturePrograms?.slice(0, 2) ?? []),
+      ...(s.departments?.slice(0, 2) ?? []),
+    ],
+    forbiddenMismatches: [],
+  };
+}
+
+export function upsertRuntimeSchools(items: PreselectedSchool[]): void {
+  for (const raw of items) {
+    if (!raw.canonical?.trim()) continue;
+    const item = preselectedToDirectoryItem(raw);
+    if (!ALL_SCHOOLS.some((s) => s.canonical === item.canonical)) {
+      runtimeSchoolMap.set(item.canonical, item);
+    }
+  }
+}
+
+export function getAllAvailableSchools(): SchoolDirectoryItem[] {
+  if (runtimeSchoolMap.size === 0) return ALL_SCHOOLS;
+  const merged = new Map<string, SchoolDirectoryItem>();
+  for (const s of ALL_SCHOOLS) merged.set(s.canonical, s);
+  for (const [k, v] of runtimeSchoolMap) {
+    if (!merged.has(k)) merged.set(k, v);
+  }
+  return Array.from(merged.values());
+}
+
+export type { SchoolDirectoryItem };
+
+function normalizeText(text: string): string {
+  return normalizeSchoolText(text);
+}
+
+export function findKnownSchool(
+  schoolName: string,
+): SchoolDirectoryItem | null {
+  const trimmed = schoolName.trim();
+  const norm = normalizeText(trimmed);
   if (!norm) return null;
-  for (const entry of KNOWN_SCHOOLS) {
+
+  const pool = getAllAvailableSchools();
+  const variants = expandAbbreviationVariants(trimmed).map(normalizeText);
+
+  // 1. Exact canonical / alias / expanded-abbreviation match
+  for (const entry of pool) {
+    const baseCanon = entry.canonical.split("(")[0]?.trim() ?? entry.canonical;
+    const canonNorm = normalizeText(entry.canonical);
+    const baseNorm = normalizeText(baseCanon);
+    if (variants.includes(canonNorm) || variants.includes(baseNorm)) {
+      return entry;
+    }
     for (const alias of entry.aliases) {
-      if (norm.includes(normalizeText(alias))) {
+      if (variants.includes(normalizeText(alias))) return entry;
+    }
+  }
+
+  // 2. Match "<canonical/alias> <department/major>" (e.g. "서울대학교 컴퓨터공학부")
+  const firstToken = trimmed.split(/\s+/)[0] ?? "";
+  const firstVariants =
+    expandAbbreviationVariants(firstToken).map(normalizeText);
+  if (firstToken && firstVariants.length > 0) {
+    for (const entry of pool) {
+      const baseCanon =
+        entry.canonical.split("(")[0]?.trim() ?? entry.canonical;
+      if (
+        firstVariants.includes(normalizeText(entry.canonical)) ||
+        firstVariants.includes(normalizeText(baseCanon))
+      ) {
+        return entry;
+      }
+      for (const alias of entry.aliases) {
+        if (firstVariants.includes(normalizeText(alias))) return entry;
+      }
+    }
+  }
+
+  // 3. Normalized school suffix expansion (e.g. "단국대" vs "단국대학교", "경기고" vs "경기고등학교")
+  if (norm.length >= 3 && !/(고|고등학교|대|대학교)$/.test(norm)) {
+    const withHigh = `${norm}고등학교`;
+    const withUniv = `${norm}대학교`;
+    for (const entry of pool) {
+      const canonNorm = normalizeText(entry.canonical);
+      if (canonNorm === withHigh || canonNorm === withUniv) {
         return entry;
       }
     }
   }
-  return null;
+
+  // 4. High-confidence abbreviation subsequence match (e.g. "전남외고", "이대부고", "외대부고")
+  let bestEntry: SchoolDirectoryItem | null = null;
+  let bestScore = 0;
+  for (const entry of pool) {
+    const s = scoreSchoolMatch(trimmed, entry.canonical, entry.aliases);
+    if (s >= 92 && s > bestScore) {
+      bestScore = s;
+      bestEntry = entry;
+    }
+  }
+  return bestEntry;
+}
+
+export function isDirectorySchool(schoolName: string): boolean {
+  return findKnownSchool(schoolName) !== null;
+}
+
+export function searchSchoolDirectory(
+  query: string,
+  level: InterviewLevel | "all" = "all",
+  region: SchoolRegion = "all",
+): SchoolDirectoryItem[] {
+  const allPool = getAllAvailableSchools();
+  const pool = allPool.filter((item) => {
+    if (level !== "all" && item.level !== level) return false;
+    if (region !== "all" && getSchoolRegion(item.location) !== region) {
+      return false;
+    }
+    return true;
+  });
+
+  const rawQ = query.trim();
+  if (!rawQ) return pool;
+
+  const qNorm = normalizeText(rawQ);
+  const queryTokens = rawQ
+    .split(/\s+/)
+    .map((t) => normalizeText(t))
+    .filter((t) => t.length >= 1);
+
+  return pool
+    .map((item) => {
+      let score = scoreSchoolMatch(rawQ, item.canonical, item.aliases);
+      const locNorm = normalizeText(item.location);
+      const shortLocNorm = normalizeText(item.shortLocation);
+      const catNorm = normalizeText(item.category);
+      const sumNorm = normalizeText(item.summary);
+      const talNorm = normalizeText(item.talentProfile ?? "");
+
+      if (locNorm.includes(qNorm) || shortLocNorm.includes(qNorm)) score += 45;
+      if (catNorm.includes(qNorm)) score += 35;
+      if (sumNorm.includes(qNorm) || talNorm.includes(qNorm)) score += 20;
+      if (item.departments?.some((d) => normalizeText(d).includes(qNorm))) {
+        score += 28;
+      }
+      if (
+        item.signaturePrograms?.some((p) => normalizeText(p).includes(qNorm))
+      ) {
+        score += 25;
+      }
+
+      // Multi-token partial support (e.g. "경기 자사고", "부산 의대", "대전 마이스터")
+      if (queryTokens.length > 1) {
+        const canonNorm = normalizeText(item.canonical);
+        const haystack = [
+          canonNorm,
+          ...item.aliases.map(normalizeText),
+          locNorm,
+          shortLocNorm,
+          catNorm,
+          sumNorm,
+          ...(item.departments ?? []).map(normalizeText),
+          ...(item.signaturePrograms ?? []).map(normalizeText),
+        ].join(" ");
+        const allMatched = queryTokens.every((t) => haystack.includes(t));
+        if (allMatched) score += 60;
+      }
+
+      return { item, score };
+    })
+    .filter((entry) => entry.score > 0)
+    .sort((a, b) => b.score - a.score)
+    .map((entry) => entry.item);
 }
 
 export function buildLocalSchoolBriefing(
   schoolName: string,
   level: InterviewLevel,
+  customLocation?: string,
+  seedDetails?: Partial<PreselectedSchool> | null,
 ): SchoolBriefing | null {
   const trimmed = schoolName.trim();
   if (!trimmed) return null;
 
   const known = findKnownSchool(trimmed);
   if (known) {
+    const progs = known.signaturePrograms ?? [];
+    const depts = known.departments ?? [];
+    const isHigh = known.level === "high";
+    const curriculumHighlights = [
+      ...progs.map((p) => `${p} 중심의 심화 탐구 및 자기주도 학습 경험`),
+      ...(depts.length > 0
+        ? [
+            `${depts.slice(0, 3).join(", ")} 등 ${isHigh ? "계열별 선택 교육과정" : "전공·융합 교육과정"} 운영`,
+          ]
+        : []),
+    ].slice(0, 4);
+
+    const admissionFocus = isHigh
+      ? [
+          `${known.canonical}의 교육과정·동아리와 중학교 탐구 경험 간의 구체적 연결성`,
+          "자기주도적 학습 과정, 시행착오 극복 사례, 공동체 협업 태도의 진정성",
+          "학교 소재지·설립 취지·특색 프로그램에 대한 정확한 사전 이해",
+        ]
+      : [
+          `${known.canonical} 지원 전공(계열)에 대한 학업 준비도와 심화 탐구 인과관계`,
+          "자기소개서·학생부 활동에서 본인이 주도한 역할과 정량적 검증 근거",
+          `${known.canonical}만의 특화 프로그램·다전공·연구 트랙 활용 학업 계획`,
+        ];
+
+    const sampleSchoolQuestions = [
+      `${known.canonical}${progs[0] ? ` '${progs[0]}'과 연결해 ` : "에서 "}가장 해보고 싶은 탐구는 무엇입니까?`,
+      `${known.talentProfile ? `본교 인재상에 비추어 ` : ""}본인의 강점을 보여준 구체적 사례는 무엇입니까?`,
+      isHigh
+        ? `${known.canonical} 지원 동기의 가장 결정적 이유는 무엇입니까?`
+        : `${depts[0] ? `${depts[0]}에서 ` : "입학 후 "}심화하고 싶은 구체적 연구 주제는 무엇입니까?`,
+    ];
+
     return {
       schoolName: trimmed,
       category: known.category,
-      location: known.location,
+      location: customLocation?.trim() || known.location,
       summary: known.summary,
+      foundingPhilosophy:
+        known.talentProfile ??
+        `${known.canonical}의 건학이념과 교육 목표에 기반한 인재상`,
+      ...(known.talentProfile ? { talentProfile: known.talentProfile } : {}),
+      ...(known.departments ? { departments: known.departments } : {}),
+      ...(known.signaturePrograms
+        ? { signaturePrograms: known.signaturePrograms }
+        : {}),
+      ...(curriculumHighlights.length > 0 ? { curriculumHighlights } : {}),
+      admissionFocus,
+      recentTrends: [
+        `${known.category} 특성에 맞춘 ${progs[0] ?? "자기주도 탐구"} 및 융합형 역량 평가 강화`,
+        `${known.location} 소재 캠퍼스 교육 환경과 연계한 실천적 학업 계획 중시`,
+      ],
+      sampleSchoolQuestions,
       keyFacts: known.keyFacts,
       commonMisconceptions: known.commonMisconceptions,
       source: "local",
@@ -814,31 +1342,63 @@ export function buildLocalSchoolBriefing(
 
   const isHighSchoolName =
     level === "high" || /고$|고등학교|외고|과학고|영재고|자사고/.test(trimmed);
-  const category = isHighSchoolName
-    ? trimmed.includes("외")
-      ? "외국어 계열 고등학교"
-      : trimmed.includes("과학") || trimmed.includes("영재")
-        ? "이공계 특목/영재 고등학교"
-        : "고등학교 (중등 연계 진학 대상)"
-    : "대학교 (고등교육 기관)";
+  const category =
+    seedDetails?.category?.trim() ||
+    (isHighSchoolName
+      ? trimmed.includes("외")
+        ? "외국어 계열 고등학교"
+        : trimmed.includes("과학") || trimmed.includes("영재")
+          ? "이공계 특목/영재 고등학교"
+          : "고등학교 (중등 연계 진학 대상)"
+      : "대학교 (고등교육 기관)");
+  const resolvedLocation =
+    customLocation?.trim() ||
+    seedDetails?.location?.trim() ||
+    "지원자 입력 학교 기준";
 
   return {
     schoolName: trimmed,
     category,
-    location: "지원자 입력 학교 기준",
-    summary: `${trimmed}의 교육과정·인재상·전공(또는 학교 활동) 적합성과 지원 동기의 사실 일관성을 확인합니다.`,
-    keyFacts: isHighSchoolName
-      ? [
-          `${trimmed}의 건학이념·교훈 및 대표 비교과/교과 활동 프로그램과 지원자의 중학교 경험 연결성을 검증합니다.`,
-          "고등학교 단계에 맞지 않는 대학 학점·전공 과장 표현이 섞이지 않았는지 확인합니다.",
-        ]
-      : [
-          `${trimmed}의 건학이념·학과 커리큘럼·연구 및 학업 트랙을 지원자가 실제로 조사했는지 확인합니다.`,
-          "다른 학교의 위치·교훈·대표 프로그램을 지원 학교의 특징으로 잘못 말하지 않았는지 점검합니다.",
-        ],
+    location: resolvedLocation,
+    summary:
+      seedDetails?.summary?.trim() ||
+      `${trimmed}${resolvedLocation !== "지원자 입력 학교 기준" ? ` (${resolvedLocation})` : ""}의 교육과정·인재상·전공 적합성과 지원 동기의 진정성을 확인합니다.`,
+    talentProfile:
+      seedDetails?.talentProfile?.trim() ||
+      `${trimmed}의 건학이념과 교육 목표를 이해하고 자기주도적으로 역량을 확장하는 인재`,
+    departments: seedDetails?.departments?.length
+      ? seedDetails.departments
+      : isHighSchoolName
+        ? ["학교 특색 교육과정 및 동아리 트랙"]
+        : ["지원 학과 커리큘럼 및 다전공·융합 트랙"],
+    signaturePrograms: seedDetails?.signaturePrograms?.length
+      ? seedDetails.signaturePrograms
+      : isHighSchoolName
+        ? ["교내 탐구·발표 대회", "진로 연계 선택 과목"]
+        : ["학부생 연구·프로젝트(UR)", "교양·전공 연계 세미나"],
+    keyFacts:
+      seedDetails?.keyFacts && seedDetails.keyFacts.length > 0
+        ? seedDetails.keyFacts
+        : isHighSchoolName
+          ? [
+              `${trimmed}의 건학이념·교훈 및 대표 비교과/교과 활동과 중학교 경험 연결성을 검증합니다.`,
+              ...(resolvedLocation !== "지원자 입력 학교 기준"
+                ? [
+                    `소재지(${resolvedLocation}) 및 교육 환경을 정확히 이해하고 지원했는지 확인합니다.`,
+                  ]
+                : []),
+            ]
+          : [
+              `${trimmed}의 학과 커리큘럼·연구 트랙을 지원자가 실제로 조사했는지 확인합니다.`,
+              ...(resolvedLocation !== "지원자 입력 학교 기준"
+                ? [
+                    `캠퍼스 소재지(${resolvedLocation}) 및 전공 특성 이해도를 점검합니다.`,
+                  ]
+                : []),
+            ],
     commonMisconceptions: [
       "다른 학교의 캠퍼스 위치, 교훈, 특색 제도를 지원 학교 것으로 착각해 말하는 사례",
-      "구체적 교육과정이나 학과명 없이 '좋은 학교라서' 식의 추상적 설명만 반복하는 사례",
+      "구체적 교육과정이나 학과명 없이 추상적 칭찬만 반복하는 사례",
     ],
     source: "local",
   };
@@ -864,7 +1424,7 @@ export function detectLocalSchoolClaimIssue(
   const known = findKnownSchool(cleanTarget);
 
   // 1. Check if applicant accidentally named a DIFFERENT known school in their answer!
-  for (const other of KNOWN_SCHOOLS) {
+  for (const other of ALL_SCHOOLS) {
     if (known && other.canonical === known.canonical) continue;
     // Skip if user's input string itself includes that alias (e.g. "용인외대부고" vs "한국외대")
     if (normalizeText(cleanTarget).includes(normalizeText(other.canonical))) {
@@ -872,6 +1432,8 @@ export function detectLocalSchoolClaimIssue(
     }
     const mentionedOther = other.aliases.find((alias) => {
       if (alias.length < 3) return false;
+      if (normalizeText(cleanTarget).includes(normalizeText(alias)))
+        return false;
       // Exclude ambiguous short aliases like "서울대" vs "서울과학고"
       const idx = cleanAnswer.toLowerCase().indexOf(alias.toLowerCase());
       if (idx === -1) return false;

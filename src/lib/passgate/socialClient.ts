@@ -1,14 +1,20 @@
-import { getBackgroundMeta } from "@/lib/passgate/cosmetics";
+import { setActiveSoundPack } from "@/lib/passgate/sfx";
 import type {
   AvatarItem,
   BackgroundTheme,
+  DeskPropItem,
+  InterviewFxItem,
   InterviewerPersonaMeta,
+  PetItem,
+  SoundPackItem,
 } from "@/lib/passgate/cosmetics";
 import type {
   ChatMessage,
+  InterviewHistoryEntry,
   LeaderboardData,
   PlayerPublicProfile,
   PlayerSelfState,
+  ShopRotationState,
   WeeklyLeagueInfo,
 } from "@/lib/passgate/types";
 
@@ -29,6 +35,10 @@ export type RecordRunResponse = {
   unlockedAvatars: AvatarItem[];
   unlockedBackgrounds: BackgroundTheme[];
   unlockedInterviewers: InterviewerPersonaMeta[];
+  unlockedPets?: PetItem[];
+  unlockedProps?: DeskPropItem[];
+  unlockedSoundPacks?: SoundPackItem[];
+  unlockedFx?: InterviewFxItem[];
 };
 
 type SocialEvent =
@@ -84,33 +94,15 @@ export function isPlayerOnline(username: string): boolean {
   return onlineSet.has(username);
 }
 
-export function applyUserBackgroundTheme(bgId: string | null | undefined) {
-  if (typeof document === "undefined") return;
-  const theme = getBackgroundMeta(bgId || "arcade_indigo");
-  const root = document.documentElement;
-  root.dataset["bgTheme"] = theme.id;
-  root.style.setProperty("--pg-surface", theme.cardBg);
-  root.style.setProperty("--pg-surface-deep", theme.cardBgDeep);
-  root.style.setProperty("--pg-header", theme.headerBg);
-  root.style.setProperty("--pg-surface-accent", theme.cardAccentBg);
-  root.style.setProperty("--pg-btn", theme.btnBg);
-  root.style.setProperty("--pg-btn-hover", theme.btnHoverBg);
-  root.style.setProperty("--pg-border", theme.cardBorder);
-  root.style.setProperty("--pg-border-light", theme.btnBorder);
-  root.style.setProperty("--pg-accent", theme.accentColor);
-  root.style.setProperty("--pg-primary", theme.primaryBg);
-  root.style.setProperty("--pg-primary-hover", theme.primaryHoverBg);
-  root.style.setProperty("--pg-primary-border", theme.primaryBorder);
-  root.style.setProperty("--pg-primary-inset", theme.primaryInset);
-  root.style.setProperty("--pg-primary-text", theme.primaryText);
-  root.style.setProperty("--pg-shadow", theme.shadowColor);
-  root.style.setProperty("--pg-text-muted", theme.mutedText);
-  root.style.setProperty("--pg-text-sub", theme.subText);
-  root.style.setProperty("--pg-stage-top", theme.stageTopBg);
-  root.style.setProperty("--pg-stage-mid", theme.stageMidBg);
-  root.style.setProperty("--pg-stage-bot", theme.stageBotBg);
-  document.body.style.backgroundColor = theme.cardBgDeep;
-  document.body.style.backgroundImage = theme.pageBgCss;
+export function applyUserBackgroundTheme(_bgId: string | null | undefined) {
+  // Retained as a no-op: the workspace uses a unified clean light theme
+}
+
+function syncSelfCosmetics(state: PlayerSelfState) {
+  applyUserBackgroundTheme(state.profile.bgId);
+  if (state.soundPackId) {
+    setActiveSoundPack(state.soundPackId);
+  }
 }
 
 function authHeaders(): Record<string, string> {
@@ -225,7 +217,7 @@ export async function socialAuthRequest(args: {
     }
     setSocialToken(data.token);
     cachedSelf = data.state;
-    applyUserBackgroundTheme(data.state.profile.bgId);
+    syncSelfCosmetics(data.state);
     connectSocialSocket();
     emit({ type: "self:update", state: data.state });
     return { ok: true, state: data.state, token: data.token };
@@ -243,11 +235,22 @@ export async function fetchSelfState(): Promise<PlayerSelfState | null> {
     const data = (await res.json()) as { state?: PlayerSelfState };
     if (data.state) {
       cachedSelf = data.state;
-      applyUserBackgroundTheme(data.state.profile.bgId);
+      syncSelfCosmetics(data.state);
       emit({ type: "self:update", state: data.state });
       return data.state;
     }
     return null;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchShopStateApi(): Promise<ShopRotationState | null> {
+  try {
+    const res = await fetch("/api/social/shop/state");
+    if (!res.ok) return null;
+    const data = (await res.json()) as { rotation?: ShopRotationState };
+    return data.rotation ?? null;
   } catch {
     return null;
   }
@@ -304,6 +307,7 @@ export async function recordRunToServer(args: {
   finalStars: number;
   timeToFiveStarsSec: number | null;
   questionScores?: { question: string; score: number }[];
+  historyEntry?: InterviewHistoryEntry;
 }): Promise<RecordRunResponse | null> {
   if (!getSocialToken()) return null;
   try {
@@ -316,10 +320,44 @@ export async function recordRunToServer(args: {
     const data = (await res.json()) as RecordRunResponse;
     if (data.state) {
       cachedSelf = data.state;
-      applyUserBackgroundTheme(data.state.profile.bgId);
+      syncSelfCosmetics(data.state);
       emit({ type: "self:update", state: data.state });
     }
     return data;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchInterviewHistoryApi(): Promise<
+  InterviewHistoryEntry[]
+> {
+  if (!getSocialToken()) return [];
+  try {
+    const res = await fetch("/api/social/history", { headers: authHeaders() });
+    if (!res.ok) return [];
+    const data = (await res.json()) as { history?: InterviewHistoryEntry[] };
+    return Array.isArray(data.history) ? data.history : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function deleteInterviewHistoryApi(
+  entryId: string,
+): Promise<InterviewHistoryEntry[] | null> {
+  if (!getSocialToken()) return null;
+  try {
+    const res = await fetch(
+      `/api/social/history/${encodeURIComponent(entryId)}`,
+      {
+        method: "DELETE",
+        headers: authHeaders(),
+      },
+    );
+    if (!res.ok) return null;
+    const data = (await res.json()) as { history?: InterviewHistoryEntry[] };
+    return Array.isArray(data.history) ? data.history : [];
   } catch {
     return null;
   }
@@ -355,7 +393,7 @@ export async function claimDailyQuestApi(questId: string): Promise<
       return { ok: false, error: data.error || "보상 수령에 실패했습니다." };
     }
     cachedSelf = data.state;
-    applyUserBackgroundTheme(data.state.profile.bgId);
+    syncSelfCosmetics(data.state);
     emit({ type: "self:update", state: data.state });
     return {
       ok: true,
@@ -393,7 +431,7 @@ export async function buyShopItemApi(
       return { ok: false, error: data.error || "구매에 실패했습니다." };
     }
     cachedSelf = data.state;
-    applyUserBackgroundTheme(data.state.profile.bgId);
+    syncSelfCosmetics(data.state);
     emit({ type: "self:update", state: data.state });
     return {
       ok: true,
@@ -424,7 +462,7 @@ export async function consumeBananaApi(): Promise<
       return { ok: false, error: data.error || "사용에 실패했습니다." };
     }
     cachedSelf = data.state;
-    applyUserBackgroundTheme(data.state.profile.bgId);
+    syncSelfCosmetics(data.state);
     emit({ type: "self:update", state: data.state });
     return { ok: true, state: data.state };
   } catch {
@@ -458,7 +496,42 @@ export async function recordMiniGameApi(args: {
     };
     if (data.state) {
       cachedSelf = data.state;
-      applyUserBackgroundTheme(data.state.profile.bgId);
+      syncSelfCosmetics(data.state);
+      emit({ type: "self:update", state: data.state });
+    }
+    return data;
+  } catch {
+    return null;
+  }
+}
+
+export async function recordBattleApi(args: {
+  interviewerId: string;
+  won: boolean;
+  damageDealt: number;
+}): Promise<{
+  state: PlayerSelfState;
+  gainedXp: number;
+  coinsEarned: number;
+  leveledUp: boolean;
+} | null> {
+  if (!getSocialToken()) return null;
+  try {
+    const res = await fetch("/api/social/battle/record", {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify(args),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      state: PlayerSelfState;
+      gainedXp: number;
+      coinsEarned: number;
+      leveledUp: boolean;
+    };
+    if (data.state) {
+      cachedSelf = data.state;
+      syncSelfCosmetics(data.state);
       emit({ type: "self:update", state: data.state });
     }
     return data;
@@ -471,6 +544,10 @@ export async function saveCosmeticsApi(args: {
   avatarId?: string;
   bgId?: string;
   badgeId?: string;
+  petId?: string;
+  propId?: string;
+  soundPackId?: string;
+  fxId?: string;
   bio?: string;
 }): Promise<
   { ok: true; state: PlayerSelfState } | { ok: false; error: string }
@@ -492,7 +569,7 @@ export async function saveCosmeticsApi(args: {
       return { ok: false, error: data.error || "저장하지 못했습니다." };
     }
     cachedSelf = data.state;
-    applyUserBackgroundTheme(data.state.profile.bgId);
+    syncSelfCosmetics(data.state);
     emit({ type: "self:update", state: data.state });
     return { ok: true, state: data.state };
   } catch {

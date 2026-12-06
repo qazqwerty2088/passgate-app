@@ -1,13 +1,17 @@
 import {
-  getAiRequestHeaders,
+  getAuthJsonHeaders,
   isAnyAiKeyAvailable,
 } from "@/lib/passgate/apiKeyStore";
+import { getCurrentFirebaseIdToken } from "@/lib/passgate/firebase";
 
 /**
- * Speech synthesis (Server-side Gemini TTS via /api/interview/tts when an API key
- * is active, with synchronous browser SpeechSynthesis fallback when no key is set)
+ * Speech synthesis (Server-side Gemini TTS via /api/interview/tts when signed in
+ * and server AI is active, with synchronous browser SpeechSynthesis fallback),
+ * live spoken progress / audio level callbacks for synced word reveal & VoiceOrb,
  * and Web Speech Recognition.
  */
+
+import { getAppSettings } from "@/lib/passgate/settings";
 
 export function pickKoreanVoice(): SpeechSynthesisVoice | null {
   if (typeof window === "undefined" || !window.speechSynthesis) return null;
@@ -26,7 +30,10 @@ export function ttsSupported(): boolean {
 }
 
 export type SpeakOpts = {
+  rate?: number;
   onBoundary?: (charIndex: number) => void;
+  onProgress?: (ratio: number) => void;
+  onAudioLevel?: (level: number) => void;
   onStart?: () => void;
   onEnd?: () => void;
   onPause?: () => void;
@@ -41,6 +48,8 @@ let browserUtteranceTimer: number | null = null;
 
 const voiceCache = new Map<string, Promise<string | null>>();
 let currentAudio: HTMLAudioElement | null = null;
+let sharedAudioCtx: AudioContext | null = null;
+let activeRafCleanup: (() => void) | null = null;
 
 export function resetVoiceCache() {
   geminiVoiceUnavailable = false;
@@ -59,6 +68,33 @@ export function warmVoices() {
   }
 }
 
+function getSharedAudioContext(): AudioContext | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext })
+        .webkitAudioContext;
+    if (!AudioCtx) return null;
+    if (!sharedAudioCtx) {
+      sharedAudioCtx = new AudioCtx();
+    }
+    if (sharedAudioCtx.state === "suspended") {
+      void sharedAudioCtx.resume().catch(() => {});
+    }
+    return sharedAudioCtx;
+  } catch {
+    return null;
+  }
+}
+
+function stopActiveAnimation() {
+  if (activeRafCleanup) {
+    activeRafCleanup();
+    activeRafCleanup = null;
+  }
+}
+
 /** Fetch Gemini TTS audio from server (cached). Resolves to null on fallback. */
 export function preloadVoice(text: string): Promise<string | null> {
   if (geminiVoiceUnavailable || !isAnyAiKeyAvailable()) {
@@ -68,12 +104,15 @@ export function preloadVoice(text: string): Promise<string | null> {
   if (!key) return Promise.resolve(null);
   let p = voiceCache.get(key);
   if (!p) {
-    p = fetch("/api/interview/tts", {
-      method: "POST",
-      headers: getAiRequestHeaders(),
-      body: JSON.stringify({ text: key.slice(0, 500) }),
-    })
-      .then(async (res) => {
+    p = getCurrentFirebaseIdToken()
+      .then(async (token) => {
+        if (!token) return null;
+        const headers = await getAuthJsonHeaders();
+        const res = await fetch("/api/interview/tts", {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ text: key.slice(0, 500) }),
+        });
         if (!res.ok) {
           if (
             res.status === 503 ||
@@ -108,6 +147,14 @@ function clearBrowserTimer() {
   }
 }
 
+function computeSpeechEnvelope(nowMs: number): number {
+  const wave1 = Math.sin(nowMs * 0.014);
+  const wave2 = Math.sin(nowMs * 0.029 + 1.2);
+  const wave3 = Math.cos(nowMs * 0.0065);
+  const raw = 0.44 + 0.24 * wave1 + 0.16 * wave2 + 0.12 * wave3;
+  return Math.max(0.16, Math.min(0.92, raw));
+}
+
 function browserSpeak(
   text: string,
   opts: SpeakOpts,
@@ -121,14 +168,86 @@ function browserSpeak(
     /* ignore */
   }
   clearBrowserTimer();
+  stopActiveAnimation();
 
+  const rate = opts.rate ?? getAppSettings().speechRate ?? 1.0;
   let finished = false;
-  const done = (isErr = false, errEvent?: SpeechSynthesisErrorEvent) => {
+  let rafId = 0;
+  let startedAt = performance.now();
+  let boundaryRatio = 0;
+  const estDurationMs = Math.max(
+    900,
+    Math.round((text.replace(/\s/g, "").length * 145) / Math.max(0.6, rate)),
+  );
+  let switchedToSilentReveal = false;
+
+  const stopRaf = () => {
+    if (rafId) {
+      window.cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
+  };
+
+  activeRafCleanup = () => {
+    stopRaf();
+    opts.onAudioLevel?.(0);
+  };
+
+  const finalize = (isErr = false, errEvent?: SpeechSynthesisErrorEvent) => {
     if (finished || isCancelled()) return;
     finished = true;
     clearBrowserTimer();
+    stopRaf();
+    activeRafCleanup = null;
+    opts.onAudioLevel?.(0);
+    if (!isErr) {
+      opts.onProgress?.(1);
+    }
     if (isErr && errEvent) opts.onError?.(errEvent);
     else opts.onEnd?.();
+  };
+
+  // On PCs without speakers or blocked audio output, SpeechSynthesis often ends/errors in < 350ms.
+  // Switch smoothly to timed visual word reveal + orb envelope so questions remain readable and never skip abruptly.
+  const handlePrematureHardwareExit = (
+    isErr: boolean,
+    errEvent?: SpeechSynthesisErrorEvent,
+  ) => {
+    if (finished || isCancelled()) return;
+    const elapsed = performance.now() - startedAt;
+    const expectedMinMs = Math.min(1800, Math.max(420, text.length * 42));
+    if (
+      text.trim().length >= 5 &&
+      elapsed < expectedMinMs &&
+      !switchedToSilentReveal
+    ) {
+      switchedToSilentReveal = true;
+      clearBrowserTimer();
+      browserUtteranceTimer = window.setTimeout(
+        () => finalize(false),
+        Math.max(400, estDurationMs - elapsed),
+      );
+      if (!rafId) rafId = window.requestAnimationFrame(tick);
+      return;
+    }
+    finalize(isErr, errEvent);
+  };
+
+  const tick = (now: number) => {
+    if (finished || isCancelled()) return;
+    const elapsed = Math.max(0, now - startedAt);
+    const estRatio = Math.min(
+      switchedToSilentReveal ? 1 : 0.96,
+      elapsed / estDurationMs,
+    );
+    const ratio = Math.max(boundaryRatio, estRatio);
+    opts.onProgress?.(ratio);
+    opts.onAudioLevel?.(computeSpeechEnvelope(now));
+    if (switchedToSilentReveal && ratio >= 0.995) {
+      finalize(false);
+      return;
+    }
+    rafId = window.requestAnimationFrame(tick);
   };
 
   const u = new SpeechSynthesisUtterance(text);
@@ -140,28 +259,47 @@ function browserSpeak(
     u.lang = "ko-KR";
   }
   u.pitch = 0.96;
-  u.rate = 1.02;
+  u.rate = Math.max(0.7, Math.min(1.4, rate * 1.02));
   u.volume = 1;
   u.onstart = () => {
-    if (!isCancelled()) opts.onStart?.();
+    if (isCancelled()) return;
+    startedAt = performance.now();
+    opts.onStart?.();
+    if (!rafId) rafId = window.requestAnimationFrame(tick);
   };
-  u.onend = () => done(false);
-  u.onerror = (e) => done(true, e as SpeechSynthesisErrorEvent);
+  u.onboundary = (e) => {
+    if (isCancelled() || finished) return;
+    if (typeof e.charIndex === "number" && text.length > 0) {
+      const len = typeof e.charLength === "number" ? e.charLength : 2;
+      boundaryRatio = Math.max(
+        boundaryRatio,
+        Math.min(1, (e.charIndex + len) / text.length),
+      );
+      opts.onBoundary?.(e.charIndex);
+      opts.onProgress?.(boundaryRatio);
+    }
+  };
+  u.onend = () => handlePrematureHardwareExit(false);
+  u.onerror = (e) =>
+    handlePrematureHardwareExit(true, e as SpeechSynthesisErrorEvent);
 
-  const maxWaitMs = Math.min(18000, Math.max(3500, text.length * 140));
-  browserUtteranceTimer = window.setTimeout(() => done(false), maxWaitMs);
+  const maxWaitMs = Math.min(18000, Math.max(3500, text.length * 145));
+  browserUtteranceTimer = window.setTimeout(() => finalize(false), maxWaitMs);
 
   try {
     opts.onStart?.();
+    rafId = window.requestAnimationFrame(tick);
     synth.speak(u);
     synth.resume();
   } catch {
-    done(false);
+    handlePrematureHardwareExit(false);
   }
 }
 
 export function speak(text: string, opts: SpeakOpts = {}) {
   if (typeof window === "undefined" || !text.trim()) {
+    opts.onProgress?.(1);
+    opts.onAudioLevel?.(0);
     opts.onEnd?.();
     return { cancel: () => {} };
   }
@@ -169,10 +307,17 @@ export function speak(text: string, opts: SpeakOpts = {}) {
   const isCancelled = () => cancelled;
   stopSpeaking();
 
+  const rate = opts.rate ?? getAppSettings().speechRate ?? 1.0;
+
   const playBrowserOrEnd = () => {
     if (cancelled) return;
-    if (ttsSupported()) browserSpeak(text, opts, isCancelled);
-    else opts.onEnd?.();
+    if (ttsSupported()) {
+      browserSpeak(text, opts, isCancelled);
+    } else {
+      opts.onProgress?.(1);
+      opts.onAudioLevel?.(0);
+      opts.onEnd?.();
+    }
   };
 
   // Synchronous browser voice path whenever no API key is configured
@@ -192,18 +337,105 @@ export function speak(text: string, opts: SpeakOpts = {}) {
       playBrowserOrEnd();
       return;
     }
+
     const audio = new Audio(url);
+    audio.playbackRate = Math.max(0.75, Math.min(1.4, rate));
     currentAudio = audio;
-    audio.onplay = () => opts.onStart?.();
+    const estDurationMs = Math.max(
+      1100,
+      Math.round((text.replace(/\s/g, "").length * 150) / Math.max(0.6, rate)),
+    );
+    let startedAt = performance.now();
+    let rafId = 0;
+
+    let analyser: AnalyserNode | null = null;
+    let sourceNode: MediaElementAudioSourceNode | null = null;
+    let freqData: Uint8Array<ArrayBuffer> | null = null;
+
+    const ctx = getSharedAudioContext();
+    if (ctx) {
+      try {
+        sourceNode = ctx.createMediaElementSource(audio);
+        analyser = ctx.createAnalyser();
+        analyser.fftSize = 128;
+        analyser.smoothingTimeConstant = 0.72;
+        sourceNode.connect(analyser);
+        analyser.connect(ctx.destination);
+        freqData = new Uint8Array(analyser.frequencyBinCount);
+      } catch {
+        analyser = null;
+        sourceNode = null;
+        freqData = null;
+      }
+    }
+
+    const cleanupAudioAnim = () => {
+      if (rafId) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      try {
+        sourceNode?.disconnect();
+        analyser?.disconnect();
+      } catch {
+        /* ignore */
+      }
+      opts.onAudioLevel?.(0);
+    };
+
+    activeRafCleanup = cleanupAudioAnim;
+
+    const tick = (now: number) => {
+      if (cancelled || currentAudio !== audio || audio.paused || audio.ended) {
+        return;
+      }
+      const ratio =
+        audio.duration > 0 && Number.isFinite(audio.duration)
+          ? Math.min(1, audio.currentTime / audio.duration)
+          : Math.min(0.95, Math.max(0, (now - startedAt) / estDurationMs));
+      opts.onProgress?.(ratio);
+
+      let level = 0;
+      if (analyser && freqData) {
+        analyser.getByteFrequencyData(freqData);
+        let sum = 0;
+        const binCount = Math.min(28, freqData.length);
+        for (let i = 1; i < binCount; i++) {
+          sum += freqData[i] ?? 0;
+        }
+        const avg = binCount > 1 ? sum / (binCount - 1) / 255 : 0;
+        level = Math.min(1, avg * 2.1);
+      }
+      if (level < 0.04) {
+        level = computeSpeechEnvelope(now) * 0.82;
+      }
+      opts.onAudioLevel?.(level);
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    audio.onplay = () => {
+      if (cancelled) return;
+      startedAt = performance.now();
+      opts.onStart?.();
+      if (!rafId) rafId = window.requestAnimationFrame(tick);
+    };
     audio.onended = () => {
+      cleanupAudioAnim();
+      if (activeRafCleanup === cleanupAudioAnim) activeRafCleanup = null;
       if (currentAudio === audio) currentAudio = null;
+      opts.onProgress?.(1);
       opts.onEnd?.();
     };
     audio.onerror = () => {
+      cleanupAudioAnim();
+      if (activeRafCleanup === cleanupAudioAnim) activeRafCleanup = null;
       if (currentAudio === audio) currentAudio = null;
       playBrowserOrEnd();
     };
     audio.play().catch(() => {
+      cleanupAudioAnim();
+      if (activeRafCleanup === cleanupAudioAnim) activeRafCleanup = null;
+      if (currentAudio === audio) currentAudio = null;
       playBrowserOrEnd();
     });
   });
@@ -218,6 +450,7 @@ export function speak(text: string, opts: SpeakOpts = {}) {
 
 export function stopSpeaking() {
   clearBrowserTimer();
+  stopActiveAnimation();
   if (currentAudio) {
     currentAudio.pause();
     currentAudio = null;

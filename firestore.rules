@@ -1,0 +1,236 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // src/config/paymentConfig.ts 의 adminEmail 설정 시 동일한 관리자 이메일을 입력하세요.
+    function configuredAdminEmail() {
+      return '';
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser()
+        && configuredAdminEmail().size() > 0
+        && request.auth.token.email == configuredAdminEmail();
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'credits', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'credits',
+          'passExpiresAt',
+          'dailyPassCount',
+          'dailyPassDate',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid is string
+        && data.uid == userId
+        && isValidId(data.uid)
+        && data.credits is int
+        && data.credits >= 0
+        && data.credits <= 10000
+        && (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 80))
+        && (!('passExpiresAt' in data) || (data.passExpiresAt is int && data.passExpiresAt >= 0))
+        && (!('dailyPassCount' in data) || (data.dailyPassCount is int && data.dailyPassCount >= 0 && data.dailyPassCount <= 100))
+        && (!('dailyPassDate' in data) || (data.dailyPassDate is string && data.dailyPassDate.size() <= 16))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivateInfo(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'updatedAt'])
+        && data.uid is string
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && isValidId(data.uid)
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 254
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPaymentRequest(data) {
+      return data.keys().hasAll([
+          'uid',
+          'email',
+          'planType',
+          'amount',
+          'depositorName',
+          'status',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'email',
+          'planType',
+          'amount',
+          'depositorName',
+          'status',
+          'createdAt',
+          'approvedAt',
+          'approvedBy'
+        ])
+        && data.uid is string
+        && isValidId(data.uid)
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 254
+        && data.planType in ['credit_pack', 'seven_day_pass']
+        && data.amount is int
+        && (
+          (data.planType == 'credit_pack' && data.amount == 825)
+          || (data.planType == 'seven_day_pass' && data.amount == 2500)
+        )
+        && data.depositorName is string
+        && data.depositorName.size() >= 1
+        && data.depositorName.size() <= 40
+        && data.status in ['pending', 'approved', 'rejected']
+        && data.createdAt is timestamp
+        && (!('approvedAt' in data) || data.approvedAt is timestamp)
+        && (!('approvedBy' in data) || (data.approvedBy is string && data.approvedBy.size() <= 254));
+    }
+
+    match /users/{userId} {
+      allow get: if (isOwner(userId) || isAdmin()) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == request.auth.uid
+        && incoming().credits == 1
+        && !('passExpiresAt' in incoming())
+        && !('dailyPassCount' in incoming())
+        && !('dailyPassDate' in incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      // Tier 1: Owner cannot mutate credits, passExpiresAt, dailyPassCount, or dailyPassDate.
+      // Tier 2: Verified Admin may update credits or passExpiresAt upon payment approval.
+      allow update: if isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isVerifiedOwner(userId)
+            && incoming().credits == existing().credits
+            && incoming().get('passExpiresAt', 0) == existing().get('passExpiresAt', 0)
+            && incoming().get('dailyPassCount', 0) == existing().get('dailyPassCount', 0)
+            && incoming().get('dailyPassDate', '') == existing().get('dailyPassDate', '')
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])
+          )
+          || (
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['credits', 'passExpiresAt', 'updatedAt'])
+          )
+        );
+
+      allow delete: if false;
+
+      match /private/{docId} {
+        allow get: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(docId)
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && get(/databases/$(database)/documents/users/$(userId)).data.uid == request.auth.uid;
+        allow list: if false;
+
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(docId)
+          && isValidUserPrivateInfo(incoming(), userId)
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && get(/databases/$(database)/documents/users/$(userId)).data.uid == request.auth.uid;
+
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(docId)
+          && isValidUserPrivateInfo(incoming(), userId)
+          && incoming().uid == existing().uid
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'updatedAt'])
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && get(/databases/$(database)/documents/users/$(userId)).data.uid == request.auth.uid;
+
+        allow delete: if false;
+      }
+    }
+
+    match /payment_requests/{requestId} {
+      allow get: if isValidId(requestId)
+        && (isAdmin() || (isSignedIn() && existing().uid == request.auth.uid));
+
+      // Pillar 8: List queries strictly scoped to owner UID or verified admin
+      allow list: if isAdmin() || (isSignedIn() && existing().uid == request.auth.uid);
+
+      allow create: if isVerifiedUser()
+        && isValidId(requestId)
+        && isValidPaymentRequest(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().email == request.auth.token.email
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && !('approvedAt' in incoming())
+        && !('approvedBy' in incoming());
+
+      allow update: if isAdmin()
+        && isValidId(requestId)
+        && isValidPaymentRequest(incoming())
+        && existing().status == 'pending'
+        && incoming().status in ['approved', 'rejected']
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().planType == existing().planType
+        && incoming().amount == existing().amount
+        && incoming().depositorName == existing().depositorName
+        && incoming().createdAt == existing().createdAt
+        && incoming().approvedAt == request.time
+        && incoming().approvedBy == request.auth.token.email
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'approvedAt', 'approvedBy'])
+        && (
+          incoming().status == 'rejected'
+          || getAfter(/databases/$(database)/documents/users/$(existing().uid)).data.updatedAt == request.time
+        );
+
+      allow delete: if false;
+    }
+  }
+}

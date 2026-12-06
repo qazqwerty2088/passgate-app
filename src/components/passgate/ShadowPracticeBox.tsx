@@ -5,7 +5,7 @@ import {
   Keyboard,
   Mic,
   RotateCcw,
-  Sparkles,
+  CheckCircle2,
   AlertTriangle,
 } from "lucide-react";
 import {
@@ -16,12 +16,6 @@ import {
   ttsSupported,
   warmVoices,
 } from "@/lib/passgate/speech";
-import {
-  playClearFanfare,
-  playClick,
-  playConfirm,
-  playTick,
-} from "@/lib/passgate/sfx";
 
 type PracticeMode = "idle" | "write" | "say";
 
@@ -40,7 +34,6 @@ function calcCharSimilarity(target: string, spoken: string): number {
   const s = normalizeKoreanForMatch(spoken);
   if (!t || !s) return 0;
 
-  // Ordered subsequence + character bag match
   const tCounts = new Map<string, number>();
   for (const ch of t) tCounts.set(ch, (tCounts.get(ch) ?? 0) + 1);
 
@@ -67,7 +60,7 @@ function calcCharSimilarity(target: string, spoken: string): number {
 
 export default function ShadowPracticeBox({
   targetText,
-  label = "따라 쓰기 · 따라 말하기 연습",
+  label = "문장 숙달 연습",
   defaultOpen = false,
 }: Props) {
   const cleanTarget = targetText.trim();
@@ -76,11 +69,9 @@ export default function ShadowPracticeBox({
   );
   const [speaking, setSpeaking] = useState(false);
 
-  // Typing practice state
   const [typed, setTyped] = useState("");
   const [writeCleared, setWriteCleared] = useState(false);
 
-  // Speaking practice state
   const [spoken, setSpoken] = useState("");
   const [interimSpoken, setInterimSpoken] = useState("");
   const [listening, setListening] = useState(false);
@@ -140,7 +131,6 @@ export default function ShadowPracticeBox({
 
   const handleListenToggle = () => {
     if (speaking) {
-      playClick();
       if (speakHandleRef.current) {
         speakHandleRef.current.cancel();
         speakHandleRef.current = null;
@@ -149,7 +139,6 @@ export default function ShadowPracticeBox({
       setSpeaking(false);
       return;
     }
-    playConfirm();
     setSpeaking(true);
     speakHandleRef.current = speak(cleanTarget, {
       onStart: () => setSpeaking(true),
@@ -159,7 +148,6 @@ export default function ShadowPracticeBox({
   };
 
   const handleToggleWrite = () => {
-    playClick();
     if (recRef.current) {
       recRef.current.abort();
       recRef.current = null;
@@ -172,7 +160,7 @@ export default function ShadowPracticeBox({
     setSpeechErr(null);
     if (!sttSupported()) {
       setSpeechErr(
-        "이 브라우저에서는 마이크 음성 인식을 지원하지 않아 [따라 쓰기]를 이용해 주세요.",
+        "현재 브라우저는 음성 인식을 지원하지 않아 [따라 쓰기] 연습을 이용해 주세요.",
       );
       return;
     }
@@ -189,7 +177,6 @@ export default function ShadowPracticeBox({
             const sim = calcCharSimilarity(cleanTarget, next);
             if (sim >= 70 && !sayCleared) {
               setSayCleared(true);
-              playClearFanfare();
             }
             return next;
           });
@@ -202,7 +189,7 @@ export default function ShadowPracticeBox({
         if (err === "no-speech") return;
         if (err === "not-allowed" || err === "service-not-allowed") {
           setSpeechErr(
-            "마이크 권한이 차단되어 있습니다. 권한을 허용해 주세요.",
+            "마이크 권한이 차단되어 있습니다. 브라우저 설정에서 허용해 주세요.",
           );
         } else {
           setSpeechErr("음성 인식 중 오류가 발생했습니다.");
@@ -216,7 +203,6 @@ export default function ShadowPracticeBox({
   };
 
   const handleToggleSay = () => {
-    playClick();
     if (mode === "say") {
       if (recRef.current) {
         recRef.current.stop();
@@ -231,7 +217,6 @@ export default function ShadowPracticeBox({
 
   const handleTypedChange = (nextVal: string) => {
     setTyped(nextVal);
-    playTick();
     const nextChars = Array.from(nextVal);
     let matches = 0;
     for (let i = 0; i < nextChars.length && i < targetChars.length; i++) {
@@ -243,23 +228,21 @@ export default function ShadowPracticeBox({
         : 0;
     if (!writeCleared && nextChars.length >= targetChars.length && acc >= 85) {
       setWriteCleared(true);
-      playClearFanfare();
     }
   };
 
   return (
-    <div className="mt-3 pt-3 border-t-2 border-[#7d98e0]/60 space-y-3">
-      {/* Control Strip */}
+    <div className="mt-3 pt-3 border-t border-border space-y-3">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="font-kr text-[11px] font-bold text-[#4cc9f0] mr-1">
+        <span className="font-kr text-xs font-semibold text-ink-muted mr-1">
           {label}
         </span>
         {ttsSupported() && (
           <button
             type="button"
             onClick={handleListenToggle}
-            className={`pixel-btn px-2.5 py-1 text-xs inline-flex items-center gap-1.5 ${
-              speaking ? "!border-[#ffd700] text-[#ffd700]" : ""
+            className={`pg-btn px-3 py-1.5 text-xs ${
+              speaking ? "border-accent text-accent-ink bg-accent-soft" : ""
             }`}
           >
             {speaking ? (
@@ -269,8 +252,8 @@ export default function ShadowPracticeBox({
               </>
             ) : (
               <>
-                <Volume2 className="w-3.5 h-3.5 text-[#4cc9f0]" />
-                들어보기
+                <Volume2 className="w-3.5 h-3.5 text-accent-ink" />
+                음성으로 듣기
               </>
             )}
           </button>
@@ -278,9 +261,9 @@ export default function ShadowPracticeBox({
         <button
           type="button"
           onClick={handleToggleWrite}
-          className={`pixel-btn px-2.5 py-1 text-xs inline-flex items-center gap-1.5 ${
+          className={`pg-btn px-3 py-1.5 text-xs ${
             mode === "write"
-              ? "!border-[#2ee59d] !bg-[#2ee59d]/15 text-[#2ee59d]"
+              ? "border-accent bg-accent-soft text-accent-ink"
               : ""
           }`}
         >
@@ -290,10 +273,8 @@ export default function ShadowPracticeBox({
         <button
           type="button"
           onClick={handleToggleSay}
-          className={`pixel-btn px-2.5 py-1 text-xs inline-flex items-center gap-1.5 ${
-            mode === "say"
-              ? "!border-[#ffd700] !bg-[#ffd700]/15 text-[#ffd700]"
-              : ""
+          className={`pg-btn px-3 py-1.5 text-xs ${
+            mode === "say" ? "border-accent bg-accent-soft text-accent-ink" : ""
           }`}
         >
           <Mic className="w-3.5 h-3.5" />
@@ -301,34 +282,31 @@ export default function ShadowPracticeBox({
         </button>
       </div>
 
-      {/* Mode 1: Typing Shadow Practice */}
       {mode === "write" && (
-        <div className="border-2 border-[#2ee59d]/75 bg-[#24366b] p-3.5 space-y-3 animate-fade-in-up">
+        <div className="pg-card-subtle p-4 space-y-3 animate-pg-fade-up">
           <div className="flex items-center justify-between gap-2 flex-wrap">
-            <span className="font-pixel text-[10px] text-[#2ee59d]">
-              WRITE QUEST
+            <span className="font-kr text-xs font-semibold text-ink">
+              모범 문장 따라 쓰기
             </span>
-            <div className="flex items-center gap-2">
-              <span className="font-kr text-xs text-[#dce7ff]">
-                진행 {Math.min(typedChars.length, targetChars.length)}/
-                {targetChars.length}자 · 정확도{" "}
-                <strong className="text-[#ffd700]">{writeAccuracyPct}%</strong>
+            <div className="flex items-center gap-3 text-xs font-kr text-ink-muted">
+              <span className="font-mono-num">
+                {Math.min(typedChars.length, targetChars.length)} /{" "}
+                {targetChars.length}자 · 정확도 {writeAccuracyPct}%
               </span>
               {writeCleared && (
-                <span className="pixel-tag border-[#2ee59d] bg-[#2ee59d] text-[#162047] text-[9px] gap-1">
-                  <Sparkles className="w-2.5 h-2.5" />
-                  CLEAR!
+                <span className="inline-flex items-center gap-1 text-success font-semibold">
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  연습 완료
                 </span>
               )}
               {typed.length > 0 && (
                 <button
                   type="button"
                   onClick={() => {
-                    playClick();
                     setTyped("");
                     setWriteCleared(false);
                   }}
-                  className="text-[#b8ccff] hover:text-[#ffd700] p-0.5"
+                  className="text-ink-subtle hover:text-ink p-0.5"
                   title="다시 쓰기"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
@@ -337,18 +315,17 @@ export default function ShadowPracticeBox({
             </div>
           </div>
 
-          {/* Character-by-character visual guide */}
-          <div className="border border-[#7d98e0] bg-[#2d4382] p-3 font-kr text-sm leading-relaxed select-none break-words">
+          <div className="rounded-lg border border-border bg-surface p-3.5 font-kr text-sm leading-relaxed select-none break-words">
             {targetChars.map((ch, i) => {
               const userCh = typedChars[i];
-              let cls = "text-[#b8ccff]";
+              let cls = "text-ink-subtle";
               if (userCh !== undefined) {
                 cls =
                   userCh === ch
-                    ? "text-[#6ee7b7] font-bold"
-                    : "text-[#ff9eb3] bg-[#ff4d6d]/25 underline";
+                    ? "text-success font-semibold"
+                    : "text-danger-ink bg-danger-soft-strong underline";
               } else if (i === typedChars.length) {
-                cls = "text-[#ffd700] bg-[#ffd700]/25";
+                cls = "text-accent-ink bg-accent-soft-strong";
               }
               return (
                 <span key={i} className={cls}>
@@ -358,10 +335,9 @@ export default function ShadowPracticeBox({
             })}
           </div>
 
-          {/* Segmented progress bar */}
-          <div className="h-2 bg-[#1a2954] border border-[#7d98e0] overflow-hidden">
+          <div className="h-1.5 rounded-full bg-border overflow-hidden">
             <div
-              className="h-full bg-[#2ee59d] transition-all duration-150"
+              className="h-full bg-accent transition-all duration-150"
               style={{ width: `${writeProgressPct}%` }}
             />
           </div>
@@ -369,41 +345,38 @@ export default function ShadowPracticeBox({
           <textarea
             value={typed}
             onChange={(e) => handleTypedChange(e.target.value)}
-            placeholder="위 문장을 그대로 따라 입력해 보세요…"
+            placeholder="위 문장을 그대로 따라 입력하며 표현 구조를 익혀보세요."
             rows={2}
-            className="pixel-input w-full p-2.5 font-kr text-sm resize-y scrollbar-thin"
+            className="pg-input w-full p-3 font-kr text-sm resize-y scrollbar-thin"
           />
         </div>
       )}
 
-      {/* Mode 2: Speech Shadow Practice */}
       {mode === "say" && (
-        <div className="border-2 border-[#ffd700]/75 bg-[#24366b] p-3.5 space-y-3 animate-fade-in-up">
+        <div className="pg-card-subtle p-4 space-y-3 animate-pg-fade-up">
           <div className="flex items-center justify-between gap-2 flex-wrap">
-            <span className="font-pixel text-[10px] text-[#ffd700]">
-              VOICE QUEST
+            <span className="font-kr text-xs font-semibold text-ink">
+              모범 문장 소리 내어 말하기
             </span>
-            <div className="flex items-center gap-2">
-              <span className="font-kr text-xs text-[#dce7ff]">
-                일치도{" "}
+            <div className="flex items-center gap-3 text-xs font-kr">
+              <span className="font-mono-num text-ink-muted">
+                문장 일치도{" "}
                 <strong
-                  className={
-                    saySimilarity >= 70 ? "text-[#6ee7b7]" : "text-[#ffd700]"
-                  }
+                  className={saySimilarity >= 70 ? "text-success" : "text-ink"}
                 >
                   {saySimilarity}%
                 </strong>
               </span>
               {sayCleared && (
-                <span className="pixel-tag border-[#2ee59d] bg-[#2ee59d] text-[#162047] text-[9px] gap-1">
-                  <Sparkles className="w-2.5 h-2.5" />
-                  CLEAR!
+                <span className="inline-flex items-center gap-1 text-success font-semibold">
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  목표 달성
                 </span>
               )}
             </div>
           </div>
 
-          <p className="font-kr text-xs text-[#ffffff] bg-[#2d4382] border border-[#7d98e0] p-2.5 leading-relaxed">
+          <p className="font-kr text-xs text-ink-secondary bg-surface border border-border rounded-lg p-3 leading-relaxed">
             “{cleanTarget}”
           </p>
 
@@ -412,39 +385,34 @@ export default function ShadowPracticeBox({
               <button
                 type="button"
                 onClick={() => {
-                  playClick();
                   recRef.current?.stop();
                   recRef.current = null;
                   setListening(false);
                 }}
-                className="pixel-btn px-3.5 py-1.5 text-xs flex items-center gap-1.5 !border-[#ff6b8b] text-[#ff9eb3]"
+                className="pg-btn px-3.5 py-1.5 text-xs border-danger-border bg-danger-soft text-danger-ink"
               >
                 <Square className="w-3.5 h-3.5" />
-                녹음 멈추기
+                녹음 중지
               </button>
             ) : (
               <button
                 type="button"
-                onClick={() => {
-                  playConfirm();
-                  startSayRecognition();
-                }}
-                className="pixel-btn-primary px-3.5 py-1.5 text-xs flex items-center gap-1.5"
+                onClick={startSayRecognition}
+                className="pg-btn-primary px-3.5 py-1.5 text-xs"
               >
                 <Mic className="w-3.5 h-3.5" />
-                마이크 켜고 따라 말하기
+                마이크 켜고 말하기
               </button>
             )}
             {(spoken || interimSpoken) && (
               <button
                 type="button"
                 onClick={() => {
-                  playClick();
                   setSpoken("");
                   setInterimSpoken("");
                   setSayCleared(false);
                 }}
-                className="pixel-btn px-3 py-1.5 text-xs flex items-center gap-1"
+                className="pg-btn px-3 py-1.5 text-xs"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
                 초기화
@@ -452,37 +420,37 @@ export default function ShadowPracticeBox({
             )}
           </div>
 
-          <div className="border border-[#7d98e0] bg-[#2d4382] p-2.5 min-h-[48px] font-kr text-sm text-[#ffffff]">
+          <div className="rounded-lg border border-border bg-surface p-3 min-h-[48px] font-kr text-sm text-ink">
             {combinedSpoken ? (
               <span>
                 {spoken}
                 {interimSpoken && (
-                  <span className="text-[#dce7ff]">
+                  <span className="text-ink-subtle">
                     {spoken ? " " : ""}
                     {interimSpoken}
                   </span>
                 )}
               </span>
             ) : (
-              <span className="text-xs text-[#b8ccff]">
+              <span className="text-xs text-ink-subtle">
                 {listening
-                  ? "듣고 있습니다… 위 문장을 또박또박 소리 내어 읽어보세요."
-                  : "버튼을 누르고 문장을 소리 내어 따라 읽어보세요."}
+                  ? "음성을 인식하고 있습니다. 위 문장을 또박또박 읽어보세요."
+                  : "마이크 버튼을 누르고 위 문장을 소리 내어 연습해 보세요."}
               </span>
             )}
           </div>
 
-          <div className="h-2 bg-[#1a2954] border border-[#7d98e0] overflow-hidden">
+          <div className="h-1.5 rounded-full bg-border overflow-hidden">
             <div
               className={`h-full transition-all duration-200 ${
-                saySimilarity >= 70 ? "bg-[#2ee59d]" : "bg-[#ffd700]"
+                saySimilarity >= 70 ? "bg-success" : "bg-accent"
               }`}
               style={{ width: `${saySimilarity}%` }}
             />
           </div>
 
           {speechErr && (
-            <p className="font-kr text-xs text-[#ff9eb3] flex items-center gap-1.5">
+            <p className="font-kr text-xs text-danger-ink flex items-center gap-1.5">
               <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
               {speechErr}
             </p>

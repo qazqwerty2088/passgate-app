@@ -13,7 +13,9 @@ import {
   serverGenerateQuestions,
   serverInterruptCheck,
   serverPrepareSchoolBriefing,
+  serverSearchSchools,
   serverSynthesizeSpeech,
+  serverVerifySchool,
 } from "./server/gemini.ts";
 import {
   addChatMessage,
@@ -21,10 +23,14 @@ import {
   buyShopItem,
   canAccessChannel,
   claimDailyQuest,
+  deletePlayerInterviewHistory,
   getChannelMessages,
   getLeaderboard,
+  getPlayerInterviewHistory,
   getSelfState,
+  getShopRotationState,
   normalizeUsername,
+  recordBattleResult,
   recordInterviewRun,
   recordMiniGameReward,
   removeFriend,
@@ -37,11 +43,34 @@ import {
   verifySessionToken,
 } from "./server/social.ts";
 import type {
+  AcademicGradeRow,
+  AcademicRecords,
   InterviewLevel,
   InterviewerId,
   PreviousTurnContext,
   SchoolBriefing,
 } from "./src/lib/passgate/types.ts";
+import { hasAcademicRecordsContent } from "./src/lib/passgate/academicRecords.ts";
+import {
+  PAYMENT_CONFIG,
+  isAdminEmail,
+  type PaymentPlanType,
+} from "./src/config/paymentConfig.ts";
+import {
+  isFirebaseAuthConfigured,
+  readUserFirestoreEntitlements,
+  verifyFirebaseBearerToken,
+  type VerifiedFirebaseUser,
+} from "./server/firebaseAuth.ts";
+import {
+  applyAdminApprovalSync,
+  checkHasCredits,
+  consumeCreditForInterviewStart,
+  ensureCreditAccount,
+  getCreditSummary,
+  isValidInterviewSession,
+  markInterviewSessionCompleted,
+} from "./server/credits.ts";
 
 const PORT = Number(process.env["PORT"]) || 3000;
 const isProd = process.env["NODE_ENV"] === "production";
@@ -78,18 +107,32 @@ function parseSchoolBriefing(val: unknown): SchoolBriefing | null {
       ? obj["schoolName"].trim().slice(0, 120)
       : "";
   if (!schoolName) return null;
-  const keyFacts = Array.isArray(obj["keyFacts"])
-    ? obj["keyFacts"]
-        .filter((x): x is string => typeof x === "string")
-        .slice(0, 6)
-        .map((x) => x.slice(0, 240))
-    : [];
-  const commonMisconceptions = Array.isArray(obj["commonMisconceptions"])
-    ? obj["commonMisconceptions"]
-        .filter((x): x is string => typeof x === "string")
-        .slice(0, 5)
-        .map((x) => x.slice(0, 240))
-    : [];
+  const cleanStrArr = (rawVal: unknown, max: number, limit = 240): string[] =>
+    Array.isArray(rawVal)
+      ? rawVal
+          .filter(
+            (x): x is string => typeof x === "string" && x.trim().length > 0,
+          )
+          .slice(0, max)
+          .map((x) => x.trim().slice(0, limit))
+      : [];
+
+  const keyFacts = cleanStrArr(obj["keyFacts"], 6);
+  const commonMisconceptions = cleanStrArr(obj["commonMisconceptions"], 5);
+  const departments = cleanStrArr(obj["departments"], 8, 80);
+  const signaturePrograms = cleanStrArr(obj["signaturePrograms"], 6, 120);
+  const curriculumHighlights = cleanStrArr(obj["curriculumHighlights"], 4);
+  const admissionFocus = cleanStrArr(obj["admissionFocus"], 4);
+  const recentTrends = cleanStrArr(obj["recentTrends"], 3);
+  const sampleSchoolQuestions = cleanStrArr(obj["sampleSchoolQuestions"], 3);
+  const talentProfile =
+    typeof obj["talentProfile"] === "string"
+      ? obj["talentProfile"].trim().slice(0, 220)
+      : "";
+  const foundingPhilosophy =
+    typeof obj["foundingPhilosophy"] === "string"
+      ? obj["foundingPhilosophy"].trim().slice(0, 220)
+      : "";
   return {
     schoolName,
     category:
@@ -99,17 +142,101 @@ function parseSchoolBriefing(val: unknown): SchoolBriefing | null {
     location:
       typeof obj["location"] === "string" ? obj["location"].slice(0, 100) : "",
     summary:
-      typeof obj["summary"] === "string" ? obj["summary"].slice(0, 300) : "",
+      typeof obj["summary"] === "string" ? obj["summary"].slice(0, 320) : "",
+    ...(foundingPhilosophy ? { foundingPhilosophy } : {}),
+    ...(talentProfile ? { talentProfile } : {}),
+    ...(departments.length > 0 ? { departments } : {}),
+    ...(signaturePrograms.length > 0 ? { signaturePrograms } : {}),
+    ...(curriculumHighlights.length > 0 ? { curriculumHighlights } : {}),
+    ...(admissionFocus.length > 0 ? { admissionFocus } : {}),
+    ...(recentTrends.length > 0 ? { recentTrends } : {}),
+    ...(sampleSchoolQuestions.length > 0 ? { sampleSchoolQuestions } : {}),
     keyFacts,
     commonMisconceptions,
     source: obj["source"] === "ai" ? "ai" : "local",
   };
 }
 
-function extractCustomKey(req: Request): string | undefined {
-  const raw = req.header("x-gemini-key")?.trim();
-  if (!raw || raw.length > 256 || /[\s\r\n]/.test(raw)) return undefined;
-  return raw;
+function parseAcademicRecords(val: unknown): AcademicRecords | null {
+  if (!val || typeof val !== "object") return null;
+  const obj = val as Record<string, unknown>;
+  const rawRows = Array.isArray(obj["gradeRows"]) ? obj["gradeRows"] : [];
+  const gradeRows: AcademicGradeRow[] = rawRows
+    .filter(
+      (r): r is Record<string, unknown> => Boolean(r) && typeof r === "object",
+    )
+    .slice(0, 96)
+    .map((r, idx) => ({
+      id:
+        typeof r["id"] === "string" && r["id"].trim()
+          ? r["id"].trim().slice(0, 64)
+          : `row-${idx}`,
+      term: typeof r["term"] === "string" ? r["term"].trim().slice(0, 40) : "",
+      subject:
+        typeof r["subject"] === "string"
+          ? r["subject"].trim().slice(0, 60)
+          : "",
+      grade:
+        typeof r["grade"] === "string" ? r["grade"].trim().slice(0, 40) : "",
+      note: typeof r["note"] === "string" ? r["note"].trim().slice(0, 200) : "",
+      ...(r["excluded"] === true ? { excluded: true } : {}),
+    }));
+
+  const parsed: AcademicRecords = {
+    gradeRows,
+    subjectNotes:
+      typeof obj["subjectNotes"] === "string"
+        ? obj["subjectNotes"].trim().slice(0, 4000)
+        : "",
+    creativeActivities:
+      typeof obj["creativeActivities"] === "string"
+        ? obj["creativeActivities"].trim().slice(0, 4000)
+        : "",
+    behaviorReading:
+      typeof obj["behaviorReading"] === "string"
+        ? obj["behaviorReading"].trim().slice(0, 4000)
+        : "",
+  };
+
+  return hasAcademicRecordsContent(parsed) ? parsed : null;
+}
+
+async function requireFirebaseUser(
+  req: Request,
+  res: Response,
+): Promise<VerifiedFirebaseUser | null> {
+  if (!isFirebaseAuthConfigured()) {
+    res.status(503).json({
+      error: "Firebase authentication is not configured on the server.",
+      code: "FIREBASE_NOT_CONFIGURED",
+    });
+    return null;
+  }
+  const user = await verifyFirebaseBearerToken(req);
+  if (!user) {
+    res.status(401).json({
+      error: "Google 로그인이 필요합니다. 로그인 후 다시 이용해 주세요.",
+      code: "AUTH_REQUIRED",
+    });
+    return null;
+  }
+  return user;
+}
+
+async function requireAdminUser(
+  req: Request,
+  res: Response,
+): Promise<VerifiedFirebaseUser | null> {
+  const user = await requireFirebaseUser(req, res);
+  if (!user) return null;
+  if (!user.emailVerified || !isAdminEmail(user.email)) {
+    res.status(403).json({
+      error: "관리자 계정으로 인증된 경우에만 접근할 수 있습니다.",
+      code: "ADMIN_REQUIRED",
+    });
+    return null;
+  }
+  return user;
 }
 
 function extractSocialUser(req: Request): string | null {
@@ -361,6 +488,7 @@ async function startServer() {
       finalStars,
       timeToFiveStarsSec,
       questionScores,
+      historyEntry: body["historyEntry"],
       onlineSet: getOnlineSet(),
     });
     if (!result) {
@@ -372,6 +500,35 @@ async function startServer() {
       leaderboard: getLeaderboard(getOnlineSet()),
     });
     res.json(result);
+  });
+
+  app.get("/api/social/history", (req: Request, res: Response) => {
+    const username = extractSocialUser(req);
+    if (!username) {
+      res.status(401).json({ error: "Unauthorized" });
+      return;
+    }
+    res.json({ history: getPlayerInterviewHistory(username) });
+  });
+
+  app.delete("/api/social/history/:id", (req: Request, res: Response) => {
+    const username = extractSocialUser(req);
+    if (!username) {
+      res.status(401).json({ error: "Unauthorized" });
+      return;
+    }
+    const rawId = req.params["id"];
+    const entryId = typeof rawId === "string" ? rawId.trim() : "";
+    if (!entryId) {
+      res.status(400).json({ error: "Invalid history id" });
+      return;
+    }
+    const next = deletePlayerInterviewHistory(username, entryId);
+    if (!next) {
+      res.status(404).json({ error: "Player not found" });
+      return;
+    }
+    res.json({ history: next });
   });
 
   app.post("/api/social/quest/claim", (req: Request, res: Response) => {
@@ -396,6 +553,10 @@ async function startServer() {
       leaderboard: getLeaderboard(getOnlineSet()),
     });
     res.json(result);
+  });
+
+  app.get("/api/social/shop/state", (_req: Request, res: Response) => {
+    res.json({ rotation: getShopRotationState() });
   });
 
   app.post("/api/social/shop/buy", (req: Request, res: Response) => {
@@ -465,6 +626,35 @@ async function startServer() {
     res.json(result);
   });
 
+  app.post("/api/social/battle/record", (req: Request, res: Response) => {
+    const username = extractSocialUser(req);
+    if (!username) {
+      res.status(401).json({ error: "Unauthorized" });
+      return;
+    }
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const interviewerId = parseInterviewerId(body["interviewerId"]);
+    const won = Boolean(body["won"]);
+    const damageDealt =
+      typeof body["damageDealt"] === "number" ? body["damageDealt"] : 0;
+    const result = recordBattleResult({
+      username,
+      interviewerId,
+      won,
+      damageDealt,
+      onlineSet: getOnlineSet(),
+    });
+    if (!result) {
+      res.status(404).json({ error: "Player not found" });
+      return;
+    }
+    broadcastAll({
+      type: "leaderboard:update",
+      leaderboard: getLeaderboard(getOnlineSet()),
+    });
+    res.json(result);
+  });
+
   app.post("/api/social/cosmetics", (req: Request, res: Response) => {
     const username = extractSocialUser(req);
     if (!username) {
@@ -477,6 +667,10 @@ async function startServer() {
       avatarId: body["avatarId"],
       bgId: body["bgId"],
       badgeId: body["badgeId"],
+      petId: body["petId"],
+      propId: body["propId"],
+      soundPackId: body["soundPackId"],
+      fxId: body["fxId"],
       bio: body["bio"],
       onlineSet: getOnlineSet(),
     });
@@ -581,7 +775,165 @@ async function startServer() {
     res.json({ messages: getChannelMessages(channel) });
   });
 
+  // ---------- Mobile-Ready Credits & Payment Routes ----------
+
+  app.get("/api/credits/me", async (req: Request, res: Response) => {
+    try {
+      const fbUser = await requireFirebaseUser(req, res);
+      if (!fbUser) return;
+      const fsEnt = await readUserFirestoreEntitlements(
+        fbUser.idToken,
+        fbUser.uid,
+      );
+      const summary = getCreditSummary(fbUser.uid, fsEnt);
+      res.json(summary);
+    } catch (err) {
+      handleRouteError(err, res);
+    }
+  });
+
+  app.post("/api/credits/checkout", async (req: Request, res: Response) => {
+    try {
+      const fbUser = await requireFirebaseUser(req, res);
+      if (!fbUser) return;
+      if (!PAYMENT_CONFIG.isPaymentReady) {
+        res.status(403).json({
+          error:
+            "결제 계좌 설정 전입니다. 설정 완료 후 이용권 충전이 가능합니다.",
+          code: "PAYMENT_NOT_READY",
+        });
+        return;
+      }
+      res.status(400).json({
+        error:
+          "결제 안내 모달에서 입금 완료 신청을 접수하면 관리자 승인 후 이용권이 충전됩니다.",
+        code: "USE_DEPOSIT_REQUEST",
+      });
+    } catch (err) {
+      handleRouteError(err, res);
+    }
+  });
+
+  app.post("/api/admin/sync-approval", async (req: Request, res: Response) => {
+    try {
+      const adminUser = await requireAdminUser(req, res);
+      if (!adminUser) return;
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const targetUid =
+        typeof body["targetUid"] === "string" ? body["targetUid"].trim() : "";
+      const rawPlanType = body["planType"];
+      const planType: PaymentPlanType | null =
+        rawPlanType === "credit_pack" || rawPlanType === "seven_day_pass"
+          ? rawPlanType
+          : null;
+      if (
+        !targetUid ||
+        !/^[a-zA-Z0-9_-]{1,128}$/.test(targetUid) ||
+        !planType
+      ) {
+        res.status(400).json({
+          error: "유효한 targetUid와 planType이 필요합니다.",
+          code: "INVALID_INPUT",
+        });
+        return;
+      }
+      const creditsAfter =
+        typeof body["creditsAfter"] === "number" &&
+        Number.isFinite(body["creditsAfter"])
+          ? Math.max(0, Math.floor(body["creditsAfter"]))
+          : undefined;
+      const passExpiresAt =
+        typeof body["passExpiresAt"] === "number" &&
+        Number.isFinite(body["passExpiresAt"])
+          ? Math.max(0, Math.floor(body["passExpiresAt"]))
+          : undefined;
+      const synced = applyAdminApprovalSync({
+        targetUid,
+        planType,
+        ...(creditsAfter !== undefined ? { creditsAfter } : {}),
+        ...(passExpiresAt !== undefined ? { passExpiresAt } : {}),
+      });
+      res.json(synced);
+    } catch (err) {
+      handleRouteError(err, res);
+    }
+  });
+
   // ---------- Gemini Interview Routes ----------
+
+  app.post(
+    "/api/interview/search-schools",
+    async (req: Request, res: Response) => {
+      try {
+        const body = (req.body ?? {}) as Record<string, unknown>;
+        const rawLevel = body["level"];
+        const level: InterviewLevel | "all" =
+          rawLevel === "high" || rawLevel === "univ" ? rawLevel : "all";
+        const query =
+          typeof body["query"] === "string"
+            ? body["query"].trim().slice(0, 80)
+            : "";
+        const rawRegion =
+          typeof body["region"] === "string" ? body["region"].trim() : "all";
+        const validRegions = new Set([
+          "all",
+          "서울",
+          "경기·인천",
+          "충청·대전·세종",
+          "영남",
+          "호남",
+          "강원·제주",
+        ]);
+        const region = (
+          validRegions.has(rawRegion) ? rawRegion : "all"
+        ) as NonNullable<Parameters<typeof serverSearchSchools>[0]["region"]>;
+        const page =
+          typeof body["page"] === "number" && Number.isFinite(body["page"])
+            ? Math.max(1, Math.min(50, Math.round(body["page"])))
+            : 1;
+
+        const schools = await serverSearchSchools({
+          query,
+          level,
+          region,
+          page,
+        });
+        res.json({ schools });
+      } catch (err) {
+        handleRouteError(err, res);
+      }
+    },
+  );
+
+  app.post(
+    "/api/interview/verify-school",
+    async (req: Request, res: Response) => {
+      try {
+        const body = (req.body ?? {}) as Record<string, unknown>;
+        const level = parseLevel(body["level"]) ?? undefined;
+        const schoolName =
+          typeof body["schoolName"] === "string"
+            ? body["schoolName"].trim().slice(0, 80)
+            : "";
+
+        if (!schoolName || schoolName.length < 2) {
+          res.status(400).json({
+            error: "schoolName (min 2 chars) is required.",
+            code: "INVALID_INPUT",
+          });
+          return;
+        }
+
+        const result = await serverVerifySchool({
+          schoolName,
+          ...(level ? { level } : {}),
+        });
+        res.json(result);
+      } catch (err) {
+        handleRouteError(err, res);
+      }
+    },
+  );
 
   app.post(
     "/api/interview/school-briefing",
@@ -593,6 +945,10 @@ async function startServer() {
           typeof body["schoolName"] === "string"
             ? body["schoolName"].trim().slice(0, 120)
             : "";
+        const location =
+          typeof body["location"] === "string"
+            ? body["location"].trim().slice(0, 120)
+            : "";
 
         if (!schoolName) {
           res.status(400).json({
@@ -602,11 +958,10 @@ async function startServer() {
           return;
         }
 
-        const customKey = extractCustomKey(req);
         const briefing = await serverPrepareSchoolBriefing({
           schoolName,
           level,
-          ...(customKey ? { customApiKey: customKey } : {}),
+          ...(location ? { location } : {}),
         });
         res.json({ briefing });
       } catch (err) {
@@ -617,6 +972,9 @@ async function startServer() {
 
   app.post("/api/interview/questions", async (req: Request, res: Response) => {
     try {
+      const fbUser = await requireFirebaseUser(req, res);
+      if (!fbUser) return;
+
       const body = (req.body ?? {}) as Record<string, unknown>;
       const level = parseLevel(body["level"]);
       const resume =
@@ -637,13 +995,63 @@ async function startServer() {
           ? body["targetSchool"].trim().slice(0, 120)
           : "";
       const schoolBriefing = parseSchoolBriefing(body["schoolBriefing"]);
+      const academicRecords = parseAcademicRecords(body["academicRecords"]);
+      const existingSessionId =
+        typeof body["interviewSessionId"] === "string"
+          ? body["interviewSessionId"].trim()
+          : "";
 
-      if (!level || resume.length < 10) {
+      if (
+        !level ||
+        (resume.length < 10 && !hasAcademicRecordsContent(academicRecords))
+      ) {
         res.status(400).json({
-          error: "Valid level and resume (min 10 chars) are required.",
+          error:
+            "Valid level and resume or academic records (min 10 chars) are required.",
           code: "INVALID_INPUT",
         });
         return;
+      }
+
+      const fsEnt = await readUserFirestoreEntitlements(
+        fbUser.idToken,
+        fbUser.uid,
+      );
+      ensureCreditAccount(fbUser.uid, fsEnt);
+
+      const hasActivePaidSession = isValidInterviewSession(
+        fbUser.uid,
+        existingSessionId,
+      );
+      if (!hasActivePaidSession) {
+        const creditStatus = checkHasCredits(fbUser.uid, 1);
+        if (!creditStatus.ok) {
+          if (creditStatus.reason === "DAILY_PASS_LIMIT_REACHED") {
+            res.status(429).json({
+              error: `오늘 7일 사용권 일일 최대 이용 횟수(${creditStatus.dailyPassLimit}회)를 모두 사용했습니다. 내일 다시 이용해 주세요.`,
+              code: "DAILY_PASS_LIMIT_REACHED",
+              credits: creditStatus.credits,
+              passExpiresAt: creditStatus.passExpiresAt,
+              hasActivePass: creditStatus.hasActivePass,
+              dailyPassCount: creditStatus.dailyPassCount,
+              dailyPassLimit: creditStatus.dailyPassLimit,
+              dailyPassRemaining: creditStatus.dailyPassRemaining,
+            });
+            return;
+          }
+          res.status(402).json({
+            error:
+              "잔여 이용권과 유효한 7일 사용권이 없습니다. 이용권을 선택해 충전해 주세요.",
+            code: "INSUFFICIENT_CREDITS",
+            credits: creditStatus.credits,
+            passExpiresAt: creditStatus.passExpiresAt,
+            hasActivePass: creditStatus.hasActivePass,
+            dailyPassCount: creditStatus.dailyPassCount,
+            dailyPassLimit: creditStatus.dailyPassLimit,
+            dailyPassRemaining: creditStatus.dailyPassRemaining,
+          });
+          return;
+        }
       }
 
       const questions = await serverGenerateQuestions(
@@ -651,13 +1059,70 @@ async function startServer() {
         resume.slice(0, 12000),
         count,
         excludeQuestions,
-        extractCustomKey(req),
         interviewerId,
         previousTurns,
         targetSchool,
         schoolBriefing,
+        academicRecords,
       );
-      res.json({ questions });
+
+      let interviewSessionId = hasActivePaidSession ? existingSessionId : null;
+      const summaryBeforeConsume = getCreditSummary(fbUser.uid);
+      let creditsRemaining = summaryBeforeConsume.credits;
+      let passExpiresAt = summaryBeforeConsume.passExpiresAt;
+      let hasActivePass = summaryBeforeConsume.hasActivePass;
+      let dailyPassCount = summaryBeforeConsume.dailyPassCount;
+      let dailyPassLimit = summaryBeforeConsume.dailyPassLimit;
+      let dailyPassRemaining = summaryBeforeConsume.dailyPassRemaining;
+
+      if (!hasActivePaidSession && questions.length > 0) {
+        const consumed = consumeCreditForInterviewStart(fbUser.uid, true);
+        if (!consumed.ok) {
+          if (consumed.reason === "DAILY_PASS_LIMIT_REACHED") {
+            res.status(429).json({
+              error: `오늘 7일 사용권 일일 최대 이용 횟수(${consumed.dailyPassLimit}회)를 모두 사용했습니다. 내일 다시 이용해 주세요.`,
+              code: "DAILY_PASS_LIMIT_REACHED",
+              credits: consumed.creditsRemaining,
+              passExpiresAt: consumed.passExpiresAt,
+              hasActivePass: consumed.hasActivePass,
+              dailyPassCount: consumed.dailyPassCount,
+              dailyPassLimit: consumed.dailyPassLimit,
+              dailyPassRemaining: consumed.dailyPassRemaining,
+            });
+            return;
+          }
+          res.status(402).json({
+            error:
+              "잔여 이용권과 유효한 7일 사용권이 없습니다. 이용권을 선택해 충전해 주세요.",
+            code: "INSUFFICIENT_CREDITS",
+            credits: consumed.creditsRemaining,
+            passExpiresAt: consumed.passExpiresAt,
+            hasActivePass: consumed.hasActivePass,
+            dailyPassCount: consumed.dailyPassCount,
+            dailyPassLimit: consumed.dailyPassLimit,
+            dailyPassRemaining: consumed.dailyPassRemaining,
+          });
+          return;
+        }
+        creditsRemaining = consumed.creditsRemaining;
+        passExpiresAt = consumed.passExpiresAt;
+        hasActivePass = consumed.hasActivePass;
+        dailyPassCount = consumed.dailyPassCount;
+        dailyPassLimit = consumed.dailyPassLimit;
+        dailyPassRemaining = consumed.dailyPassRemaining;
+        interviewSessionId = consumed.interviewSessionId;
+      }
+
+      res.json({
+        questions,
+        interviewSessionId,
+        creditsRemaining,
+        passExpiresAt,
+        hasActivePass,
+        dailyPassCount,
+        dailyPassLimit,
+        dailyPassRemaining,
+      });
     } catch (err) {
       handleRouteError(err, res);
     }
@@ -665,6 +1130,9 @@ async function startServer() {
 
   app.post("/api/interview/interrupt", async (req: Request, res: Response) => {
     try {
+      const fbUser = await requireFirebaseUser(req, res);
+      if (!fbUser) return;
+
       const body = (req.body ?? {}) as Record<string, unknown>;
       const level = parseLevel(body["level"]);
       const question =
@@ -685,6 +1153,7 @@ async function startServer() {
           ? body["targetSchool"].trim().slice(0, 120)
           : "";
       const schoolBriefing = parseSchoolBriefing(body["schoolBriefing"]);
+      const academicRecords = parseAcademicRecords(body["academicRecords"]);
 
       if (!level || !question || !partialAnswer) {
         res.status(400).json({
@@ -694,7 +1163,6 @@ async function startServer() {
         return;
       }
 
-      const customKey = extractCustomKey(req);
       const result = await serverInterruptCheck({
         level,
         question: question.slice(0, 400),
@@ -704,7 +1172,7 @@ async function startServer() {
         interviewerId,
         targetSchool,
         schoolBriefing,
-        ...(customKey ? { customApiKey: customKey } : {}),
+        academicRecords,
       });
       res.json(result);
     } catch (err) {
@@ -714,6 +1182,9 @@ async function startServer() {
 
   app.post("/api/interview/followup", async (req: Request, res: Response) => {
     try {
+      const fbUser = await requireFirebaseUser(req, res);
+      if (!fbUser) return;
+
       const body = (req.body ?? {}) as Record<string, unknown>;
       const level = parseLevel(body["level"]);
       const question =
@@ -733,6 +1204,7 @@ async function startServer() {
           ? body["targetSchool"].trim().slice(0, 120)
           : "";
       const schoolBriefing = parseSchoolBriefing(body["schoolBriefing"]);
+      const academicRecords = parseAcademicRecords(body["academicRecords"]);
 
       if (!level || !question || !answer) {
         res.status(400).json({
@@ -742,7 +1214,6 @@ async function startServer() {
         return;
       }
 
-      const customKey = extractCustomKey(req);
       const result = await serverFollowUp({
         level,
         question: question.slice(0, 400),
@@ -753,7 +1224,7 @@ async function startServer() {
         previousTurns,
         targetSchool,
         schoolBriefing,
-        ...(customKey ? { customApiKey: customKey } : {}),
+        academicRecords,
       });
       res.json(result);
     } catch (err) {
@@ -763,6 +1234,9 @@ async function startServer() {
 
   app.post("/api/interview/feedback", async (req: Request, res: Response) => {
     try {
+      const fbUser = await requireFirebaseUser(req, res);
+      if (!fbUser) return;
+
       const body = (req.body ?? {}) as Record<string, unknown>;
       const level = parseLevel(body["level"]);
       const rawTurns = Array.isArray(body["turns"]) ? body["turns"] : null;
@@ -771,6 +1245,10 @@ async function startServer() {
           ? body["targetSchool"].trim().slice(0, 120)
           : "";
       const schoolBriefing = parseSchoolBriefing(body["schoolBriefing"]);
+      const existingSessionId =
+        typeof body["interviewSessionId"] === "string"
+          ? body["interviewSessionId"].trim()
+          : "";
 
       if (!level || !rawTurns || rawTurns.length === 0) {
         res.status(400).json({
@@ -778,6 +1256,46 @@ async function startServer() {
           code: "INVALID_INPUT",
         });
         return;
+      }
+
+      const fsEnt = await readUserFirestoreEntitlements(
+        fbUser.idToken,
+        fbUser.uid,
+      );
+      ensureCreditAccount(fbUser.uid, fsEnt);
+      const hasActivePaidSession = isValidInterviewSession(
+        fbUser.uid,
+        existingSessionId,
+      );
+      if (!hasActivePaidSession) {
+        const creditStatus = checkHasCredits(fbUser.uid, 1);
+        if (!creditStatus.ok) {
+          if (creditStatus.reason === "DAILY_PASS_LIMIT_REACHED") {
+            res.status(429).json({
+              error: `오늘 7일 사용권 일일 최대 이용 횟수(${creditStatus.dailyPassLimit}회)를 모두 사용했습니다. 내일 다시 이용해 주세요.`,
+              code: "DAILY_PASS_LIMIT_REACHED",
+              credits: creditStatus.credits,
+              passExpiresAt: creditStatus.passExpiresAt,
+              hasActivePass: creditStatus.hasActivePass,
+              dailyPassCount: creditStatus.dailyPassCount,
+              dailyPassLimit: creditStatus.dailyPassLimit,
+              dailyPassRemaining: creditStatus.dailyPassRemaining,
+            });
+            return;
+          }
+          res.status(402).json({
+            error:
+              "잔여 이용권과 유효한 7일 사용권이 없습니다. 이용권을 선택해 충전해 주세요.",
+            code: "INSUFFICIENT_CREDITS",
+            credits: creditStatus.credits,
+            passExpiresAt: creditStatus.passExpiresAt,
+            hasActivePass: creditStatus.hasActivePass,
+            dailyPassCount: creditStatus.dailyPassCount,
+            dailyPassLimit: creditStatus.dailyPassLimit,
+            dailyPassRemaining: creditStatus.dailyPassRemaining,
+          });
+          return;
+        }
       }
 
       const turns = rawTurns.slice(0, 20).map((item) => {
@@ -797,15 +1315,42 @@ async function startServer() {
         };
       });
 
-      const customKey = extractCustomKey(req);
       const feedback = await serverFeedback({
         level,
         turns,
         targetSchool,
         schoolBriefing,
-        ...(customKey ? { customApiKey: customKey } : {}),
       });
-      res.json({ feedback });
+
+      const summary = getCreditSummary(fbUser.uid);
+      let creditsRemaining = summary.credits;
+      let passExpiresAt = summary.passExpiresAt;
+      let hasActivePass = summary.hasActivePass;
+      let dailyPassCount = summary.dailyPassCount;
+      let dailyPassLimit = summary.dailyPassLimit;
+      let dailyPassRemaining = summary.dailyPassRemaining;
+
+      if (hasActivePaidSession) {
+        markInterviewSessionCompleted(fbUser.uid, existingSessionId);
+      } else {
+        const consumed = consumeCreditForInterviewStart(fbUser.uid, false);
+        creditsRemaining = consumed.creditsRemaining;
+        passExpiresAt = consumed.passExpiresAt;
+        hasActivePass = consumed.hasActivePass;
+        dailyPassCount = consumed.dailyPassCount;
+        dailyPassLimit = consumed.dailyPassLimit;
+        dailyPassRemaining = consumed.dailyPassRemaining;
+      }
+
+      res.json({
+        feedback,
+        creditsRemaining,
+        passExpiresAt,
+        hasActivePass,
+        dailyPassCount,
+        dailyPassLimit,
+        dailyPassRemaining,
+      });
     } catch (err) {
       handleRouteError(err, res);
     }
@@ -813,6 +1358,9 @@ async function startServer() {
 
   app.post("/api/interview/tts", async (req: Request, res: Response) => {
     try {
+      const fbUser = await requireFirebaseUser(req, res);
+      if (!fbUser) return;
+
       const body = (req.body ?? {}) as Record<string, unknown>;
       const text = typeof body["text"] === "string" ? body["text"].trim() : "";
 
@@ -824,10 +1372,7 @@ async function startServer() {
         return;
       }
 
-      const result = await serverSynthesizeSpeech(
-        text.slice(0, 500),
-        extractCustomKey(req),
-      );
+      const result = await serverSynthesizeSpeech(text.slice(0, 500));
       res.json(result);
     } catch (err) {
       handleRouteError(err, res);

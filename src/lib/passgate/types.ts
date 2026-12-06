@@ -47,9 +47,56 @@ export type SchoolBriefing = {
   category: string;
   location: string;
   summary: string;
+  foundingPhilosophy?: string;
   keyFacts: string[];
   commonMisconceptions: string[];
+  departments?: string[];
+  talentProfile?: string;
+  signaturePrograms?: string[];
+  curriculumHighlights?: string[];
+  admissionFocus?: string[];
+  recentTrends?: string[];
+  sampleSchoolQuestions?: string[];
   source: "ai" | "local";
+};
+
+export type VerifySchoolResult = {
+  exists: boolean;
+  canonical: string;
+  level: InterviewLevel;
+  category: string;
+  location: string;
+  shortLocation: string;
+  reason?: string;
+};
+
+export type PreselectedSchool = {
+  canonical: string;
+  level: InterviewLevel;
+  category?: string;
+  location: string;
+  shortLocation?: string;
+  summary?: string;
+  talentProfile?: string;
+  departments?: string[];
+  signaturePrograms?: string[];
+  keyFacts?: string[];
+};
+
+export type AcademicGradeRow = {
+  id: string;
+  term: string;
+  subject: string;
+  grade: string;
+  note: string;
+  excluded?: boolean;
+};
+
+export type AcademicRecords = {
+  gradeRows: AcademicGradeRow[];
+  subjectNotes: string;
+  creativeActivities: string;
+  behaviorReading: string;
 };
 
 export type TurnStatus =
@@ -85,6 +132,8 @@ export type FeedbackItem = {
   };
   praiseLine?: string;
   urgentFixLine?: string;
+  intent?: string;
+  actionTip?: string;
   comment: string;
   exampleAnswer?: string;
   keywords: string[];
@@ -110,6 +159,45 @@ export type InterviewRunStats = {
   questionScores: { question: string; score: number }[];
 };
 
+export type InterviewHistoryItemSummary = {
+  question: string;
+  difficulty: QuestionDifficulty;
+  answer: string;
+  skipped: boolean;
+  scores: {
+    content: number;
+    clarity: number;
+    attitude: number;
+    total: number;
+  };
+  praiseLine?: string;
+  urgentFixLine?: string;
+  comment: string;
+  exampleAnswer?: string;
+};
+
+export type InterviewHistoryEntry = {
+  id: string;
+  completedAt: number;
+  targetSchool: string;
+  level: InterviewLevel;
+  interviewerId: InterviewerId;
+  modeLabel: string;
+  durationSec: number;
+  overallScore: number;
+  contentAvg: number;
+  clarityAvg: number;
+  attitudeAvg: number;
+  answeredCount: number;
+  totalCount: number;
+  skippedCount: number;
+  source: "ai" | "local";
+  praiseLine: string;
+  urgentFixLine: string;
+  advice: string;
+  items: InterviewHistoryItemSummary[];
+};
+
 export type DailyQuestItem = {
   id: string;
   title: string;
@@ -129,6 +217,7 @@ export type WeeklyLeagueEntry = {
   avatarId: string;
   bgId: string;
   equippedBadge?: string;
+  petId?: string;
   online?: boolean;
   isMe?: boolean;
 };
@@ -156,9 +245,32 @@ export type PlayerPublicProfile = {
   avatarId: string;
   bgId: string;
   equippedBadge?: string;
+  petId?: string;
+  propId?: string;
+  soundPackId?: string;
+  fxId?: string;
+  battleWins?: number;
+  achievements?: string[];
   bio: string;
   online?: boolean;
   updatedAt: number;
+};
+
+export type ShopRotationSlot = {
+  itemId: string;
+  spawnChancePct: number;
+  rarity: "common" | "rare" | "epic" | "mystery";
+  featuredDiscountPct?: number;
+};
+
+export type ShopRotationState = {
+  slotIndex: number;
+  rotationMs: number;
+  startedAt: number;
+  nextRefreshAt: number;
+  featuredItems: ShopRotationSlot[];
+  mysteryAvailable: boolean;
+  mysteryChancePct: number;
 };
 
 export type PlayerSelfState = {
@@ -167,6 +279,13 @@ export type PlayerSelfState = {
   bananaCount: number;
   ownedItems: string[];
   equippedBadge: string;
+  petId: string;
+  propId: string;
+  soundPackId: string;
+  fxId: string;
+  battleWins: number;
+  battleStreak: number;
+  achievements: string[];
   bestOverallScore: number;
   friends: string[];
   incomingRequests: string[];

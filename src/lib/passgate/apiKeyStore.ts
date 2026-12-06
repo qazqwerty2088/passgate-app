@@ -1,4 +1,4 @@
-const API_KEY_STORAGE = "passgate_gemini_api_key";
+import { getCurrentFirebaseIdToken } from "@/lib/passgate/firebase";
 
 let serverAiConfigured = false;
 let serverStatusLoaded = false;
@@ -16,47 +16,12 @@ export function subscribeApiKeyStatus(fn: () => void): () => void {
   };
 }
 
-export function getUserApiKey(): string {
-  if (typeof window === "undefined") return "";
-  try {
-    return (localStorage.getItem(API_KEY_STORAGE) ?? "").trim();
-  } catch {
-    return "";
-  }
-}
-
-export function setUserApiKey(key: string) {
-  if (typeof window === "undefined") return;
-  try {
-    const clean = key.trim();
-    if (!clean) localStorage.removeItem(API_KEY_STORAGE);
-    else localStorage.setItem(API_KEY_STORAGE, clean);
-  } catch {
-    /* ignore storage errors */
-  }
-  notifyListeners();
-}
-
-export function clearUserApiKey() {
-  if (typeof window === "undefined") return;
-  try {
-    localStorage.removeItem(API_KEY_STORAGE);
-  } catch {
-    /* ignore */
-  }
-  notifyListeners();
-}
-
-export function hasUserApiKey(): boolean {
-  return Boolean(getUserApiKey());
-}
-
 export function isServerAiConfigured(): boolean {
   return serverAiConfigured;
 }
 
 export function isAnyAiKeyAvailable(): boolean {
-  return hasUserApiKey() || serverAiConfigured;
+  return serverAiConfigured;
 }
 
 export async function ensureServerAiStatus(): Promise<boolean> {
@@ -82,13 +47,13 @@ export async function ensureServerAiStatus(): Promise<boolean> {
   return serverStatusPromise;
 }
 
-export function getAiRequestHeaders(): Record<string, string> {
-  const userKey = getUserApiKey();
-  if (!userKey) {
+export async function getAuthJsonHeaders(): Promise<Record<string, string>> {
+  const token = await getCurrentFirebaseIdToken();
+  if (!token) {
     return { "Content-Type": "application/json" };
   }
   return {
     "Content-Type": "application/json",
-    "X-Gemini-Key": userKey,
+    Authorization: `Bearer ${token}`,
   };
 }

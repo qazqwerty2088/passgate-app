@@ -1,0 +1,153 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user account state storing initial interview credits and 7-day pass entitlement.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Authentication user UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name.",
+          "maxLength": 80
+        },
+        "credits": {
+          "type": "integer",
+          "description": "Remaining interview credits. Initialized to 1 on account creation and immutable from non-admin client updates."
+        },
+        "passExpiresAt": {
+          "type": "integer",
+          "description": "Unix epoch timestamp in milliseconds when the 7-day pass expires. Only settable by admin approval."
+        },
+        "dailyPassCount": {
+          "type": "integer",
+          "description": "Number of interviews used today while on a 7-day pass."
+        },
+        "dailyPassDate": {
+          "type": "string",
+          "description": "KST date string (YYYY-MM-DD) for dailyPassCount.",
+          "maxLength": 16
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when user profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when user profile was last updated."
+        }
+      },
+      "required": ["uid", "credits", "createdAt", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Isolated private PII record for an authenticated user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Owner Firebase Authentication UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "description": "Verified user email address.",
+          "maxLength": 254
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest update."
+        }
+      },
+      "required": ["uid", "email", "updatedAt"]
+    },
+    "PaymentRequest": {
+      "title": "PaymentRequest",
+      "description": "Manual bank transfer payment confirmation request submitted by user and approved by admin.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Requester Firebase Authentication UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "description": "Verified requester email address.",
+          "maxLength": 254
+        },
+        "planType": {
+          "type": "string",
+          "description": "Selected plan type.",
+          "enum": ["credit_pack", "seven_day_pass"]
+        },
+        "amount": {
+          "type": "integer",
+          "description": "Expected deposit amount in KRW (825 or 2500)."
+        },
+        "depositorName": {
+          "type": "string",
+          "description": "Depositor name entered by user.",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "status": {
+          "type": "string",
+          "description": "Request approval status.",
+          "enum": ["pending", "approved", "rejected"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when request was submitted."
+        },
+        "approvedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when admin approved or rejected."
+        },
+        "approvedBy": {
+          "type": "string",
+          "description": "Verified admin email who processed the request.",
+          "maxLength": 254
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "planType",
+        "amount",
+        "depositorName",
+        "status",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-scoped user profile document holding initial free credit (credits: 1) and passExpiresAt."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Isolated private PII subcollection owned by the parent user."
+    },
+    "/payment_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/PaymentRequest" },
+      "description": "User bank-transfer deposit requests reviewed and approved by admin."
+    }
+  }
+}

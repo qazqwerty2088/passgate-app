@@ -1,24 +1,40 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Loader2 } from "lucide-react";
+import type { User as FirebaseUser } from "firebase/auth";
+import ErrorBoundary from "@/components/passgate/ErrorBoundary";
 import LoginScreen from "@/components/passgate/LoginScreen";
-import LobbyScreen from "@/components/passgate/LobbyScreen";
+import LobbyScreen, {
+  type DashboardSection,
+} from "@/components/passgate/LobbyScreen";
 import SetupScreen from "@/components/passgate/SetupScreen";
 import InterviewScreen from "@/components/passgate/InterviewScreen";
 import FeedbackScreen from "@/components/passgate/FeedbackScreen";
+import InterviewPrepLoader from "@/components/passgate/InterviewPrepLoader";
+import PaymentModal from "@/components/passgate/PaymentModal";
+import AdminScreen from "@/components/passgate/AdminScreen";
+import { isAdminEmail, PAYMENT_CONFIG } from "@/config/paymentConfig";
 import type {
+  AcademicRecords,
   FeedbackSummary,
   InterviewerId,
   InterviewLevel,
   InterviewMode,
   InterviewQuestion,
   InterviewRunStats,
+  PreselectedSchool,
   SchoolBriefing,
   Turn,
 } from "@/lib/passgate/types";
-import { generateQuestions, prepareSchoolBriefing } from "@/lib/passgate/ai";
-import { initGlobalSfx } from "@/lib/passgate/sfx";
+import {
+  AiRequestError,
+  fetchCreditsMe,
+  generateQuestions,
+  prepareSchoolBriefing,
+  type EntitlementSnapshot,
+} from "@/lib/passgate/ai";
 import { resetVoiceCache } from "@/lib/passgate/speech";
 import { ensureServerAiStatus } from "@/lib/passgate/apiKeyStore";
+import { initThemeSync } from "@/lib/passgate/theme";
 import {
   getStoredSession,
   signInGuest,
@@ -27,26 +43,82 @@ import {
   type AppUser,
 } from "@/lib/passgate/auth";
 import {
-  applyUserBackgroundTheme,
+  ensureFirestoreUserDoc,
+  signInWithGoogleFirebase,
+  signOutFirebase,
+  subscribeFirebaseAuth,
+} from "@/lib/passgate/firebase";
+import {
   recordRunToServer,
   type RecordRunResponse,
 } from "@/lib/passgate/socialClient";
+import {
+  buildHistoryEntry,
+  saveLocalHistoryEntry,
+} from "@/lib/passgate/historyStore";
 
 type AuthState = "checking" | "unauthed" | "authed" | "guest";
 type Phase = "lobby" | "setup" | "loading-questions" | "interview" | "feedback";
 
+function deriveSocialUsername(fbUser: FirebaseUser): string {
+  const emailPrefix = fbUser.email?.split("@")[0] ?? "";
+  const cleanedEmail = emailPrefix.toLowerCase().replace(/[^a-z0-9_]/g, "");
+  if (cleanedEmail.length >= 3) return cleanedEmail.slice(0, 20);
+  const cleanedDisplay = (fbUser.displayName ?? "")
+    .toLowerCase()
+    .replace(/[^a-z0-9_]/g, "");
+  if (cleanedDisplay.length >= 3) return cleanedDisplay.slice(0, 20);
+  return `u_${fbUser.uid
+    .replace(/[^a-z0-9]/gi, "")
+    .toLowerCase()
+    .slice(0, 14)}`;
+}
+
+type EntitlementState = {
+  credits: number | null;
+  passExpiresAt: number;
+  hasActivePass: boolean;
+  dailyPassCount: number;
+  dailyPassLimit: number;
+  dailyPassRemaining: number;
+};
+
+const DEFAULT_ENTITLEMENTS: EntitlementState = {
+  credits: null,
+  passExpiresAt: 0,
+  hasActivePass: false,
+  dailyPassCount: 0,
+  dailyPassLimit: PAYMENT_CONFIG.sevenDayPass.dailyLimit,
+  dailyPassRemaining: PAYMENT_CONFIG.sevenDayPass.dailyLimit,
+};
+
 export default function App() {
+  const [pathname, setPathname] = useState<string>(() =>
+    typeof window !== "undefined" ? window.location.pathname : "/",
+  );
   const [authState, setAuthState] = useState<AuthState>("checking");
   const [user, setUser] = useState<AppUser | null>(null);
+  const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
+  const [entitlements, setEntitlements] =
+    useState<EntitlementState>(DEFAULT_ENTITLEMENTS);
+  const [creditsLoading, setCreditsLoading] = useState(false);
+  const [showPaymentModal, setShowPaymentModal] = useState(false);
+  const [interviewSessionId, setInterviewSessionId] = useState<string | null>(
+    null,
+  );
   const [phase, setPhase] = useState<Phase>("lobby");
   const [selectedInterviewer, setSelectedInterviewer] =
     useState<InterviewerId>("warm_mentor");
+  const [preselectedSchool, setPreselectedSchool] =
+    useState<PreselectedSchool | null>(null);
   const [level, setLevel] = useState<InterviewLevel>("univ");
   const [targetSchool, setTargetSchool] = useState("");
   const [schoolBriefing, setSchoolBriefing] = useState<SchoolBriefing | null>(
     null,
   );
   const [activeResume, setActiveResume] = useState("");
+  const [academicRecords, setAcademicRecords] =
+    useState<AcademicRecords | null>(null);
   const [useMic, setUseMic] = useState(true);
   const [interviewMode, setInterviewMode] = useState<InterviewMode>({
     kind: "count",
@@ -62,19 +134,140 @@ export default function App() {
   const [lastRunReward, setLastRunReward] = useState<RecordRunResponse | null>(
     null,
   );
+  const [lobbySection, setLobbySection] =
+    useState<DashboardSection>("overview");
 
   useEffect(() => {
-    initGlobalSfx();
-    void ensureServerAiStatus();
-    const stored = getStoredSession();
-    if (stored) {
-      setUser(stored);
-      setAuthState(stored.isGuest ? "guest" : "authed");
-      void syncSessionWithServer(stored);
-    } else {
-      setAuthState("unauthed");
+    const onPop = () => setPathname(window.location.pathname);
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
+
+  const navigateTo = useCallback((nextPath: string) => {
+    if (
+      typeof window !== "undefined" &&
+      window.location.pathname !== nextPath
+    ) {
+      window.history.pushState({}, "", nextPath);
+      setPathname(nextPath);
     }
   }, []);
+
+  const applyEntitlementSnapshot = useCallback((patch: EntitlementSnapshot) => {
+    setEntitlements((prev) => {
+      const nextPassExpiresAt =
+        typeof patch.passExpiresAt === "number"
+          ? patch.passExpiresAt
+          : prev.passExpiresAt;
+      const nextHasActivePass =
+        typeof patch.hasActivePass === "boolean"
+          ? patch.hasActivePass
+          : nextPassExpiresAt > Date.now();
+      const nextDailyLimit =
+        typeof patch.dailyPassLimit === "number"
+          ? patch.dailyPassLimit
+          : prev.dailyPassLimit;
+      const nextDailyCount =
+        typeof patch.dailyPassCount === "number"
+          ? patch.dailyPassCount
+          : prev.dailyPassCount;
+      const nextDailyRemaining =
+        typeof patch.dailyPassRemaining === "number"
+          ? patch.dailyPassRemaining
+          : Math.max(0, nextDailyLimit - nextDailyCount);
+
+      return {
+        credits:
+          typeof patch.credits === "number" ? patch.credits : prev.credits,
+        passExpiresAt: nextPassExpiresAt,
+        hasActivePass: nextHasActivePass,
+        dailyPassCount: nextDailyCount,
+        dailyPassLimit: nextDailyLimit,
+        dailyPassRemaining: nextDailyRemaining,
+      };
+    });
+  }, []);
+
+  const syncCreditsForFirebaseUser = useCallback(
+    async (fbUser: FirebaseUser) => {
+      setCreditsLoading(true);
+      try {
+        const profile = await ensureFirestoreUserDoc(fbUser);
+        await ensureServerAiStatus();
+        const summary = await fetchCreditsMe();
+        if (summary) {
+          setEntitlements({
+            credits: summary.credits,
+            passExpiresAt: summary.passExpiresAt ?? 0,
+            hasActivePass: Boolean(summary.hasActivePass),
+            dailyPassCount: summary.dailyPassCount ?? 0,
+            dailyPassLimit:
+              summary.dailyPassLimit ?? PAYMENT_CONFIG.sevenDayPass.dailyLimit,
+            dailyPassRemaining:
+              summary.dailyPassRemaining ??
+              PAYMENT_CONFIG.sevenDayPass.dailyLimit,
+          });
+        } else {
+          const activePass = (profile.passExpiresAt ?? 0) > Date.now();
+          setEntitlements({
+            credits: profile.credits,
+            passExpiresAt: profile.passExpiresAt ?? 0,
+            hasActivePass: activePass,
+            dailyPassCount: 0,
+            dailyPassLimit: PAYMENT_CONFIG.sevenDayPass.dailyLimit,
+            dailyPassRemaining: PAYMENT_CONFIG.sevenDayPass.dailyLimit,
+          });
+        }
+      } catch (err) {
+        console.warn("Failed to sync user credits:", err);
+      } finally {
+        setCreditsLoading(false);
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
+    const stopThemeSync = initThemeSync();
+    void ensureServerAiStatus();
+
+    let cancelled = false;
+    const stopAuth = subscribeFirebaseAuth((fbUser) => {
+      if (cancelled) return;
+      if (fbUser) {
+        setFirebaseUser(fbUser);
+        const socialUsername = deriveSocialUsername(fbUser);
+        const appUser: AppUser = {
+          id: fbUser.uid,
+          username: socialUsername,
+          isGuest: false,
+        };
+        setUser(appUser);
+        setAuthState("authed");
+        void syncSessionWithServer(appUser);
+        void syncCreditsForFirebaseUser(fbUser);
+        return;
+      }
+
+      setFirebaseUser(null);
+      setEntitlements(DEFAULT_ENTITLEMENTS);
+      setCreditsLoading(false);
+      const stored = getStoredSession();
+      if (stored) {
+        setUser(stored);
+        setAuthState(stored.isGuest ? "guest" : "authed");
+        void syncSessionWithServer(stored);
+      } else {
+        setAuthState("unauthed");
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      stopAuth();
+      stopThemeSync();
+    };
+  }, [syncCreditsForFirebaseUser]);
 
   const handleAuth = useCallback((authedUser: AppUser) => {
     setUser(authedUser);
@@ -86,21 +279,53 @@ export default function App() {
     setUser(signInGuest());
     setAuthState("guest");
     setSelectedInterviewer("warm_mentor");
-    applyUserBackgroundTheme("arcade_indigo");
     setPhase("lobby");
   }, []);
 
+  const handleGoogleSignIn = useCallback(async () => {
+    const fbUser = await signInWithGoogleFirebase();
+    setFirebaseUser(fbUser);
+    const socialUsername = deriveSocialUsername(fbUser);
+    const appUser: AppUser = {
+      id: fbUser.uid,
+      username: socialUsername,
+      isGuest: false,
+    };
+    setUser(appUser);
+    setAuthState("authed");
+    void syncSessionWithServer(appUser);
+    await syncCreditsForFirebaseUser(fbUser);
+  }, [syncCreditsForFirebaseUser]);
+
   const handleSignOut = useCallback(() => {
     signOutLocal();
+    void signOutFirebase();
+    setFirebaseUser(null);
+    setEntitlements(DEFAULT_ENTITLEMENTS);
+    setCreditsLoading(false);
+    setInterviewSessionId(null);
+    setShowPaymentModal(false);
     setUser(null);
     setActiveResume("");
+    setAcademicRecords(null);
     setTargetSchool("");
     setSchoolBriefing(null);
+    setPreselectedSchool(null);
     setSelectedInterviewer("warm_mentor");
-    applyUserBackgroundTheme("arcade_indigo");
     setAuthState("unauthed");
     setPhase("lobby");
-  }, []);
+    navigateTo("/");
+  }, [navigateTo]);
+
+  const hasAvailableInterviewQuota = useMemo(() => {
+    if (!firebaseUser) return false;
+    const activePass =
+      entitlements.hasActivePass || entitlements.passExpiresAt > Date.now();
+    if (activePass) {
+      return entitlements.dailyPassRemaining > 0;
+    }
+    return entitlements.credits === null || entitlements.credits > 0;
+  }, [firebaseUser, entitlements]);
 
   const startInterview = useCallback(
     async (
@@ -109,7 +334,15 @@ export default function App() {
       mic: boolean,
       mode: InterviewMode,
       schoolName = "",
-    ) => {
+      schoolLocation = "",
+      preloadedBriefing: SchoolBriefing | null = null,
+      records: AcademicRecords | null = academicRecords,
+    ): Promise<boolean> => {
+      if (!hasAvailableInterviewQuota) {
+        setShowPaymentModal(true);
+        return false;
+      }
+
       const safeMode: InterviewMode =
         mode.kind === "unlimited" && user?.isGuest
           ? { kind: "count", count: 7 }
@@ -117,34 +350,119 @@ export default function App() {
       const cleanSchool = schoolName.trim();
       setLevel(lvl);
       setTargetSchool(cleanSchool);
-      setSchoolBriefing(null);
+      setSchoolBriefing(preloadedBriefing);
+      setAcademicRecords(records);
       setUseMic(mic);
       setInterviewMode(safeMode);
       setActiveResume(resume);
+      setInterviewSessionId(null);
       resetVoiceCache();
       setPhase("loading-questions");
 
-      const briefing = cleanSchool
-        ? await prepareSchoolBriefing(cleanSchool, lvl)
-        : null;
-      setSchoolBriefing(briefing);
+      try {
+        const briefing =
+          preloadedBriefing &&
+          preloadedBriefing.source === "ai" &&
+          preloadedBriefing.schoolName === cleanSchool
+            ? preloadedBriefing
+            : cleanSchool
+              ? await prepareSchoolBriefing(
+                  cleanSchool,
+                  lvl,
+                  schoolLocation.trim() || undefined,
+                  preselectedSchool,
+                )
+              : null;
+        setSchoolBriefing(briefing);
 
-      const initialCount = safeMode.kind === "count" ? safeMode.count : 7;
-      const { questions: qs } = await generateQuestions(
-        lvl,
-        resume,
-        initialCount,
-        [],
-        selectedInterviewer,
-        [],
-        cleanSchool,
-        briefing,
-      );
-      setQuestions(qs);
-      setRunKey((k) => k + 1);
-      setPhase("interview");
+        const initialCount = safeMode.kind === "count" ? safeMode.count : 7;
+        const result = await generateQuestions(
+          lvl,
+          resume,
+          initialCount,
+          [],
+          selectedInterviewer,
+          [],
+          cleanSchool,
+          briefing,
+          records,
+          null,
+        );
+
+        setInterviewSessionId(result.interviewSessionId ?? null);
+        applyEntitlementSnapshot({
+          ...(typeof result.creditsRemaining === "number"
+            ? { credits: result.creditsRemaining }
+            : {}),
+          ...(typeof result.passExpiresAt === "number"
+            ? { passExpiresAt: result.passExpiresAt }
+            : {}),
+          ...(typeof result.hasActivePass === "boolean"
+            ? { hasActivePass: result.hasActivePass }
+            : {}),
+          ...(typeof result.dailyPassCount === "number"
+            ? { dailyPassCount: result.dailyPassCount }
+            : {}),
+          ...(typeof result.dailyPassLimit === "number"
+            ? { dailyPassLimit: result.dailyPassLimit }
+            : {}),
+          ...(typeof result.dailyPassRemaining === "number"
+            ? { dailyPassRemaining: result.dailyPassRemaining }
+            : {}),
+        });
+        setQuestions(result.questions);
+        setRunKey((k) => k + 1);
+        setPhase("interview");
+        return true;
+      } catch (err) {
+        if (
+          err instanceof AiRequestError &&
+          (err.status === 402 ||
+            err.status === 429 ||
+            err.code === "INSUFFICIENT_CREDITS" ||
+            err.code === "DAILY_PASS_LIMIT_REACHED" ||
+            err.status === 401 ||
+            err.code === "AUTH_REQUIRED")
+        ) {
+          applyEntitlementSnapshot({
+            ...(typeof err.credits === "number"
+              ? { credits: err.credits }
+              : err.status === 402
+                ? { credits: 0 }
+                : {}),
+            ...(typeof err.passExpiresAt === "number"
+              ? { passExpiresAt: err.passExpiresAt }
+              : {}),
+            ...(typeof err.hasActivePass === "boolean"
+              ? { hasActivePass: err.hasActivePass }
+              : {}),
+            ...(typeof err.dailyPassCount === "number"
+              ? { dailyPassCount: err.dailyPassCount }
+              : {}),
+            ...(typeof err.dailyPassLimit === "number"
+              ? { dailyPassLimit: err.dailyPassLimit }
+              : {}),
+            ...(typeof err.dailyPassRemaining === "number"
+              ? { dailyPassRemaining: err.dailyPassRemaining }
+              : {}),
+          });
+          setPhase("setup");
+          setShowPaymentModal(true);
+          return false;
+        }
+        console.warn("Failed to start interview:", err);
+        setPhase("setup");
+        return false;
+      }
     },
-    [user?.isGuest, selectedInterviewer],
+    [
+      hasAvailableInterviewQuota,
+      user?.isGuest,
+      selectedInterviewer,
+      academicRecords,
+      preselectedSchool,
+      applyEntitlementSnapshot,
+    ],
   );
 
   const finishInterview = useCallback(
@@ -160,6 +478,21 @@ export default function App() {
       setLastRunStats(runStats);
       setLastRunReward(null);
       setPhase("feedback");
+
+      const historyEntry = buildHistoryEntry({
+        feedback: fb,
+        source: src,
+        runStats,
+        level,
+        targetSchool,
+        mode: interviewMode,
+      });
+      saveLocalHistoryEntry(
+        user?.username ?? null,
+        user?.isGuest ?? true,
+        historyEntry,
+      );
+
       if (user && !user.isGuest) {
         const reward = await recordRunToServer({
           answeredCount: runStats.answeredCount,
@@ -167,27 +500,35 @@ export default function App() {
           finalStars: runStats.finalStars,
           timeToFiveStarsSec: runStats.timeToFiveStarsSec,
           questionScores: runStats.questionScores,
+          historyEntry,
         });
         if (reward) {
           setLastRunReward(reward);
         }
       }
     },
-    [user],
+    [user, level, targetSchool, interviewMode],
   );
 
   const restart = useCallback(() => {
+    if (!hasAvailableInterviewQuota) {
+      setShowPaymentModal(true);
+      return;
+    }
     setFeedback(null);
     setLastRunStats(null);
     setLastRunReward(null);
     setRunKey((k) => k + 1);
     setPhase("interview");
-  }, []);
+  }, [hasAvailableInterviewQuota]);
 
-  const goHome = useCallback(() => {
+  const goHome = useCallback((nextSection: DashboardSection = "overview") => {
     setActiveResume("");
     setTargetSchool("");
     setSchoolBriefing(null);
+    setPreselectedSchool(null);
+    setInterviewSessionId(null);
+    setLobbySection(nextSection);
     setPhase("lobby");
     setQuestions([]);
     setFeedback(null);
@@ -195,84 +536,185 @@ export default function App() {
     setLastRunReward(null);
   }, []);
 
-  if (authState === "checking") {
-    return (
-      <div className="min-h-screen flex flex-col items-center justify-center gap-3">
-        <Loader2 className="w-7 h-7 animate-pixel-blink text-[#ffd700]" />
-        <p className="font-kr text-sm text-[#dce7ff]">로딩 중…</p>
-      </div>
-    );
-  }
-  if (authState === "unauthed") {
-    return <LoginScreen onAuth={handleAuth} onGuest={handleGuest} />;
-  }
-  if (phase === "loading-questions") {
-    return (
-      <div className="min-h-screen flex flex-col items-center justify-center gap-4 px-6 text-center">
-        <Loader2 className="w-8 h-8 animate-pixel-blink text-[#ffd700]" />
-        <p className="font-pixel text-sm text-[#ffd700]">LOADING…</p>
-        <p className="font-kr text-sm text-[#dce7ff]">
-          {targetSchool
-            ? `면접관이 ${targetSchool} 기본 정보와 자소서를 검토하고 있어요…`
-            : "면접관이 자소서를 읽고 있어요…"}
-        </p>
-      </div>
-    );
-  }
   const isGuest = user?.isGuest ?? false;
-  if (phase === "interview") {
-    return (
+  const isGoogleSignedIn = Boolean(firebaseUser);
+  const firebaseEmail = firebaseUser?.email ?? null;
+  const isAdminUser = Boolean(
+    firebaseUser?.emailVerified && isAdminEmail(firebaseEmail),
+  );
+  const openPaymentModal = useCallback(() => setShowPaymentModal(true), []);
+
+  let screen: React.ReactNode;
+  if (authState === "checking") {
+    screen = (
+      <div className="min-h-screen flex flex-col items-center justify-center gap-3 bg-canvas">
+        <Loader2 className="w-6 h-6 animate-spin text-accent-ink" />
+        <p className="font-kr text-sm text-ink-muted">불러오는 중입니다…</p>
+      </div>
+    );
+  } else if (pathname === "/admin") {
+    screen = (
+      <AdminScreen
+        isGoogleSignedIn={isGoogleSignedIn}
+        firebaseEmail={firebaseEmail}
+        emailVerified={Boolean(firebaseUser?.emailVerified)}
+        onGoogleSignIn={handleGoogleSignIn}
+        onBackHome={() => {
+          navigateTo("/");
+          setPhase("lobby");
+        }}
+        onEntitlementsUpdated={() => {
+          if (firebaseUser) {
+            void syncCreditsForFirebaseUser(firebaseUser);
+          }
+        }}
+      />
+    );
+  } else if (authState === "unauthed") {
+    screen = <LoginScreen onAuth={handleAuth} onGuest={handleGuest} />;
+  } else if (phase === "loading-questions") {
+    screen = (
+      <div className="min-h-screen flex flex-col items-center justify-center px-6 py-10 bg-canvas">
+        <InterviewPrepLoader
+          headline="맞춤형 면접 질문을 준비하고 있습니다"
+          subtitle={
+            targetSchool
+              ? `${targetSchool}의 인재상과 자기소개서를 대조하여 면접 문항을 구성하고 있습니다.`
+              : "입력하신 자기소개서를 분석하여 핵심 면접 문항을 구성하고 있습니다."
+          }
+        />
+      </div>
+    );
+  } else if (phase === "interview") {
+    screen = (
       <InterviewScreen
         key={runKey}
         level={level}
         interviewerId={selectedInterviewer}
         targetSchool={targetSchool}
         schoolBriefing={schoolBriefing}
+        academicRecords={academicRecords}
         resume={activeResume}
         useMic={useMic}
         mode={interviewMode}
         questions={questions}
+        interviewSessionId={interviewSessionId}
+        credits={entitlements.credits}
+        passExpiresAt={entitlements.passExpiresAt}
+        hasActivePass={entitlements.hasActivePass}
+        dailyPassCount={entitlements.dailyPassCount}
+        dailyPassLimit={entitlements.dailyPassLimit}
+        dailyPassRemaining={entitlements.dailyPassRemaining}
+        creditsLoading={creditsLoading}
+        onCreditsUpdate={(nextCredits) =>
+          applyEntitlementSnapshot({ credits: nextCredits })
+        }
+        onEntitlementsUpdate={applyEntitlementSnapshot}
         isGuest={isGuest}
         onFinish={finishInterview}
-        onExit={goHome}
+        onExit={() => goHome("overview")}
       />
     );
-  }
-  if (phase === "feedback" && feedback) {
-    return (
+  } else if (phase === "feedback" && feedback) {
+    screen = (
       <FeedbackScreen
         feedback={feedback}
         source={feedbackSource}
         isGuest={isGuest}
+        credits={entitlements.credits}
+        passExpiresAt={entitlements.passExpiresAt}
+        hasActivePass={entitlements.hasActivePass}
+        dailyPassCount={entitlements.dailyPassCount}
+        dailyPassLimit={entitlements.dailyPassLimit}
+        dailyPassRemaining={entitlements.dailyPassRemaining}
+        creditsLoading={creditsLoading}
+        onOpenPaymentModal={openPaymentModal}
         targetSchool={targetSchool}
+        schoolBriefing={schoolBriefing}
         runStats={lastRunStats}
         runReward={lastRunReward}
         onRestart={restart}
-        onHome={goHome}
+        onHome={() => goHome("overview")}
+        onViewHistory={() => goHome("history")}
+        onViewGrowth={() => goHome("growth")}
       />
     );
-  }
-  if (phase === "setup") {
-    return (
+  } else if (phase === "setup") {
+    screen = (
       <SetupScreen
         isGuest={isGuest}
         userEmail={user?.username ?? null}
+        isGoogleSignedIn={isGoogleSignedIn}
+        firebaseEmail={firebaseEmail}
+        credits={entitlements.credits}
+        passExpiresAt={entitlements.passExpiresAt}
+        hasActivePass={entitlements.hasActivePass}
+        dailyPassCount={entitlements.dailyPassCount}
+        dailyPassLimit={entitlements.dailyPassLimit}
+        dailyPassRemaining={entitlements.dailyPassRemaining}
+        creditsLoading={creditsLoading}
+        onGoogleSignIn={handleGoogleSignIn}
+        onOpenPaymentModal={openPaymentModal}
         selectedInterviewer={selectedInterviewer}
         onChangeInterviewer={setSelectedInterviewer}
-        onBackToLobby={() => setPhase("lobby")}
+        initialSchool={preselectedSchool}
+        initialAcademicRecords={academicRecords}
+        onAcademicRecordsChange={setAcademicRecords}
+        onBackToLobby={() => {
+          setLobbySection("overview");
+          setPhase("lobby");
+        }}
         onStart={startInterview}
         onSignOut={handleSignOut}
       />
     );
+  } else {
+    screen = (
+      <LobbyScreen
+        isGuest={isGuest}
+        username={user?.username ?? null}
+        credits={entitlements.credits}
+        passExpiresAt={entitlements.passExpiresAt}
+        hasActivePass={entitlements.hasActivePass}
+        dailyPassCount={entitlements.dailyPassCount}
+        dailyPassLimit={entitlements.dailyPassLimit}
+        dailyPassRemaining={entitlements.dailyPassRemaining}
+        creditsLoading={creditsLoading}
+        isAdminUser={isAdminUser}
+        onOpenAdmin={() => navigateTo("/admin")}
+        onOpenPaymentModal={openPaymentModal}
+        selectedInterviewer={selectedInterviewer}
+        initialSection={lobbySection}
+        onSelectInterviewer={setSelectedInterviewer}
+        onGoSetup={(school) => {
+          setPreselectedSchool(school ?? null);
+          setPhase("setup");
+        }}
+        onSignOut={handleSignOut}
+      />
+    );
   }
+
   return (
-    <LobbyScreen
-      isGuest={isGuest}
-      username={user?.username ?? null}
-      selectedInterviewer={selectedInterviewer}
-      onSelectInterviewer={setSelectedInterviewer}
-      onGoSetup={() => setPhase("setup")}
-      onSignOut={handleSignOut}
-    />
+    <ErrorBoundary>
+      {screen}
+      <PaymentModal
+        open={showPaymentModal}
+        credits={entitlements.credits}
+        passExpiresAt={entitlements.passExpiresAt}
+        hasActivePass={entitlements.hasActivePass}
+        dailyPassRemaining={entitlements.dailyPassRemaining}
+        dailyPassLimit={entitlements.dailyPassLimit}
+        isGoogleSignedIn={isGoogleSignedIn}
+        firebaseUid={firebaseUser?.uid ?? null}
+        onGoogleSignIn={handleGoogleSignIn}
+        onSubmittedRequest={() => {
+          if (firebaseUser) {
+            void syncCreditsForFirebaseUser(firebaseUser);
+          }
+        }}
+        onClose={() => setShowPaymentModal(false)}
+      />
+    </ErrorBoundary>
   );
 }

@@ -6,17 +6,26 @@ import {
   BACKGROUND_CATALOG,
   BADGE_CATALOG,
   EASTER_BANANA_ITEM,
+  FX_CATALOG,
+  PET_CATALOG,
+  PROP_CATALOG,
   SHOP_CATALOG,
+  SHOP_ROTATION_MS,
+  SOUND_PACK_CATALOG,
   applyXpAndLevel,
   getAdmissionGrade,
   getUnlockedRewardsBetween,
 } from "../src/lib/passgate/cosmetics.ts";
+import { sanitizeHistoryEntry } from "../src/lib/passgate/historyStore.ts";
 import type {
   ChatMessage,
   DailyQuestItem,
+  InterviewHistoryEntry,
   LeaderboardData,
   PlayerPublicProfile,
   PlayerSelfState,
+  ShopRotationSlot,
+  ShopRotationState,
   WeeklyLeagueEntry,
   WeeklyLeagueInfo,
 } from "../src/lib/passgate/types.ts";
@@ -36,6 +45,13 @@ type StoredPlayer = {
   bananaCount: number;
   ownedItems: string[];
   equippedBadge: string;
+  petId: string;
+  propId: string;
+  soundPackId: string;
+  fxId: string;
+  battleWins: number;
+  battleStreak: number;
+  achievements: string[];
   totalQuestions: number;
   bestFiveStarTimeSec: number | null;
   bestOverallScore: number;
@@ -50,6 +66,7 @@ type StoredPlayer = {
   dailyQuestDate: string;
   dailyQuests: Record<string, QuestProgressState>;
   weeklyXpByWeek: Record<string, number>;
+  interviewHistory: InterviewHistoryEntry[];
   updatedAt: number;
 };
 
@@ -118,6 +135,34 @@ export function getMondayWeekInfo(): { weekKey: string; weekLabel: string } {
   return { weekKey, weekLabel };
 }
 
+export const DEV_ADMIN_USERNAME = "qazqwerty2088";
+
+const ALL_DEV_OWNED_IDS = Array.from(
+  new Set([
+    ...SHOP_CATALOG.map((item) => item.id),
+    ...AVATAR_CATALOG.map((a) => `avatar:${a.id}`),
+    ...BACKGROUND_CATALOG.map((b) => `bg:${b.id}`),
+    ...BADGE_CATALOG.map((b) => `badge:${b.id}`),
+    ...PET_CATALOG.map((p) => `pet:${p.id}`),
+    ...PROP_CATALOG.map((p) => `prop:${p.id}`),
+    ...SOUND_PACK_CATALOG.map((s) => `soundPack:${s.id}`),
+    ...FX_CATALOG.map((f) => `fx:${f.id}`),
+  ]),
+);
+
+function applyDevPrivileges(p: StoredPlayer): StoredPlayer {
+  if (p.username !== DEV_ADMIN_USERNAME) return p;
+  p.level = Math.max(50, p.level);
+  p.coins = Math.max(99999, p.coins);
+  p.bananaCount = Math.max(99, p.bananaCount);
+  const ownedSet = new Set(p.ownedItems);
+  for (const id of ALL_DEV_OWNED_IDS) {
+    ownedSet.add(id);
+  }
+  p.ownedItems = Array.from(ownedSet);
+  return p;
+}
+
 function hydratePlayerDefaults(
   p: Partial<StoredPlayer> & { username: string },
 ) {
@@ -132,6 +177,14 @@ function hydratePlayerDefaults(
     ownedItems: Array.isArray(p.ownedItems) ? p.ownedItems : [],
     equippedBadge:
       typeof p.equippedBadge === "string" ? p.equippedBadge : "none",
+    petId: typeof p.petId === "string" ? p.petId : "none",
+    propId: typeof p.propId === "string" ? p.propId : "none",
+    soundPackId:
+      typeof p.soundPackId === "string" ? p.soundPackId : "arcade_8bit",
+    fxId: typeof p.fxId === "string" ? p.fxId : "classic_spark",
+    battleWins: typeof p.battleWins === "number" ? p.battleWins : 0,
+    battleStreak: typeof p.battleStreak === "number" ? p.battleStreak : 0,
+    achievements: Array.isArray(p.achievements) ? p.achievements : [],
     totalQuestions: typeof p.totalQuestions === "number" ? p.totalQuestions : 0,
     bestFiveStarTimeSec:
       typeof p.bestFiveStarTimeSec === "number" ? p.bestFiveStarTimeSec : null,
@@ -161,9 +214,16 @@ function hydratePlayerDefaults(
       p.weeklyXpByWeek && typeof p.weeklyXpByWeek === "object"
         ? p.weeklyXpByWeek
         : {},
+    interviewHistory: Array.isArray(p.interviewHistory)
+      ? p.interviewHistory
+          .map(sanitizeHistoryEntry)
+          .filter((x): x is InterviewHistoryEntry => x !== null)
+          .sort((a, b) => b.completedAt - a.completedAt)
+          .slice(0, 60)
+      : [],
     updatedAt: typeof p.updatedAt === "number" ? p.updatedAt : Date.now(),
   };
-  return hydrated;
+  return applyDevPrivileges(hydrated);
 }
 
 function ensureDailyQuests(p: StoredPlayer) {
@@ -336,6 +396,12 @@ function toPublicProfile(
     avatarId: p.avatarId,
     bgId: p.bgId,
     equippedBadge: p.equippedBadge,
+    petId: p.petId,
+    propId: p.propId,
+    soundPackId: p.soundPackId,
+    fxId: p.fxId,
+    battleWins: p.battleWins,
+    achievements: [...p.achievements],
     bio: p.bio,
     ...(onlineSet ? { online: onlineSet.has(p.username) } : {}),
     updatedAt: p.updatedAt,
@@ -344,8 +410,6 @@ function toPublicProfile(
 
 /**
  * Computes the 20-player Weekly Admissions League bracket (starting every Monday).
- * Real players are matched into skill tiers & 20-slot cohorts by level/admission grade,
- * ranked by XP earned during the current Monday~Sunday week.
  */
 export function buildWeeklyLeague(
   username: string | null,
@@ -356,14 +420,12 @@ export function buildWeeklyLeague(
   const myTier = me ? getAdmissionGrade(me.level).tierIndex : 1;
   const tierName = me ? getAdmissionGrade(me.level).title : "서류 통과자";
 
-  // Gather players in the same admission skill tier (or closest if only a few players)
   let pool = Object.values(db.players).filter(
     (p) => getAdmissionGrade(p.level).tierIndex === myTier,
   );
   if (pool.length === 0) {
     pool = Object.values(db.players);
   }
-  // Sort deterministically by level/username to assign 20-student cohorts cleanly
   const sortedBySkill = [...pool].sort(
     (a, b) => a.level - b.level || a.username.localeCompare(b.username),
   );
@@ -379,7 +441,6 @@ export function buildWeeklyLeague(
     cohortIndex * 20 + 20,
   );
 
-  // Rank cohort members by weekly XP descending, then level, then bestOverallScore
   const ranked = [...cohortPlayers].sort((a, b) => {
     const wa = a.weeklyXpByWeek[weekKey] ?? 0;
     const wb = b.weeklyXpByWeek[weekKey] ?? 0;
@@ -399,6 +460,7 @@ export function buildWeeklyLeague(
     avatarId: p.avatarId,
     bgId: p.bgId,
     equippedBadge: p.equippedBadge,
+    petId: p.petId,
     ...(onlineSet ? { online: onlineSet.has(p.username) } : {}),
     ...(me && p.username === me.username ? { isMe: true } : {}),
   }));
@@ -422,18 +484,77 @@ function toSelfState(
   p: StoredPlayer,
   onlineSet?: Set<string>,
 ): PlayerSelfState {
+  applyDevPrivileges(p);
   return {
     profile: toPublicProfile(p, onlineSet),
     coins: p.coins,
     bananaCount: p.bananaCount,
     ownedItems: [...p.ownedItems],
     equippedBadge: p.equippedBadge,
+    petId: p.petId,
+    propId: p.propId,
+    soundPackId: p.soundPackId,
+    fxId: p.fxId,
+    battleWins: p.battleWins,
+    battleStreak: p.battleStreak,
+    achievements: [...p.achievements],
     bestOverallScore: p.bestOverallScore,
     friends: [...p.friends],
     incomingRequests: [...p.incomingRequests],
     outgoingRequests: [...p.outgoingRequests],
     dailyQuests: buildDailyQuestItems(p),
     weeklyLeague: buildWeeklyLeague(p.username, onlineSet),
+  };
+}
+
+/**
+ * Deterministic 12-hour shop rotation seeded by global 12h slot index.
+ * Exposes exact spawnChancePct per item and 10% rare ??? mystery item window.
+ */
+export function getShopRotationState(nowMs = Date.now()): ShopRotationState {
+  const slotIndex = Math.floor(nowMs / SHOP_ROTATION_MS);
+  const startedAt = slotIndex * SHOP_ROTATION_MS;
+  const nextRefreshAt = (slotIndex + 1) * SHOP_ROTATION_MS;
+
+  const seededRand = (salt: number) => {
+    const hash = crypto
+      .createHash("sha256")
+      .update(`passgate-shop-${slotIndex}-${salt}`)
+      .digest();
+    const num = hash.readUInt32BE(0);
+    return (num % 10000) / 10000;
+  };
+
+  const rolled: { item: (typeof SHOP_CATALOG)[number]; score: number }[] = [];
+  for (let i = 0; i < SHOP_CATALOG.length; i++) {
+    const item = SHOP_CATALOG[i]!;
+    const r = seededRand(i + 1) * 100;
+    const hit = r < item.spawnChancePct;
+    // Rank hits first, plus deterministic tiebreaker so stock always has 7 rich items
+    const score = (hit ? 1000 : 0) + (item.spawnChancePct - r);
+    rolled.push({ item, score });
+  }
+  rolled.sort((a, b) => b.score - a.score);
+  const selected = rolled.slice(0, 8);
+
+  const featuredItems: ShopRotationSlot[] = selected.map(({ item }, idx) => ({
+    itemId: item.id,
+    spawnChancePct: item.spawnChancePct,
+    rarity: item.rarity,
+    ...(idx === 0 ? { featuredDiscountPct: 15 } : {}),
+  }));
+
+  const mysteryRoll = seededRand(999) * 100;
+  const mysteryAvailable = mysteryRoll < EASTER_BANANA_ITEM.spawnChancePct;
+
+  return {
+    slotIndex,
+    rotationMs: SHOP_ROTATION_MS,
+    startedAt,
+    nextRefreshAt,
+    featuredItems,
+    mysteryAvailable,
+    mysteryChancePct: EASTER_BANANA_ITEM.spawnChancePct,
   };
 }
 
@@ -629,6 +750,7 @@ export function recordInterviewRun(args: {
   finalStars: number;
   timeToFiveStarsSec: number | null;
   questionScores?: { question: string; score: number }[];
+  historyEntry?: unknown;
   onlineSet?: Set<string>;
 }) {
   const p = db.players[args.username];
@@ -710,6 +832,16 @@ export function recordInterviewRun(args: {
     );
   }
 
+  const cleanHistory = sanitizeHistoryEntry(args.historyEntry);
+  if (cleanHistory) {
+    p.interviewHistory = [
+      cleanHistory,
+      ...p.interviewHistory.filter((item) => item.id !== cleanHistory.id),
+    ]
+      .sort((a, b) => b.completedAt - a.completedAt)
+      .slice(0, 60);
+  }
+
   p.updatedAt = Date.now();
   saveDb();
 
@@ -730,7 +862,31 @@ export function recordInterviewRun(args: {
     unlockedAvatars: xpResult.unlocked.avatars,
     unlockedBackgrounds: xpResult.unlocked.backgrounds,
     unlockedInterviewers: xpResult.unlocked.interviewers,
+    unlockedPets: xpResult.unlocked.pets,
+    unlockedProps: xpResult.unlocked.props,
+    unlockedSoundPacks: xpResult.unlocked.soundPacks,
+    unlockedFx: xpResult.unlocked.fx,
   };
+}
+
+export function getPlayerInterviewHistory(
+  username: string,
+): InterviewHistoryEntry[] {
+  const p = db.players[username];
+  if (!p) return [];
+  return [...p.interviewHistory].sort((a, b) => b.completedAt - a.completedAt);
+}
+
+export function deletePlayerInterviewHistory(
+  username: string,
+  entryId: string,
+): InterviewHistoryEntry[] | null {
+  const p = db.players[username];
+  if (!p) return null;
+  p.interviewHistory = p.interviewHistory.filter((item) => item.id !== entryId);
+  p.updatedAt = Date.now();
+  saveDb();
+  return [...p.interviewHistory].sort((a, b) => b.completedAt - a.completedAt);
 }
 
 export function claimDailyQuest(args: {
@@ -795,39 +951,70 @@ export function buyShopItem(args: {
   if (!p) {
     return { ok: false, status: 404, error: "플레이어를 찾을 수 없습니다." };
   }
-  const item =
-    args.itemId === EASTER_BANANA_ITEM.id
-      ? EASTER_BANANA_ITEM
-      : SHOP_CATALOG.find((s) => s.id === args.itemId);
+  const isDev = p.username === DEV_ADMIN_USERNAME;
+  const rotation = getShopRotationState();
+  const isMystery = args.itemId === EASTER_BANANA_ITEM.id;
+  const item = isMystery
+    ? EASTER_BANANA_ITEM
+    : SHOP_CATALOG.find((s) => s.id === args.itemId);
   if (!item) {
     return { ok: false, status: 404, error: "존재하지 않는 상점 상품입니다." };
   }
+  const featuredSlot = rotation.featuredItems.find((f) => f.itemId === item.id);
   const isConsumable = item.category === "consumable";
-  if (!isConsumable && p.ownedItems.includes(item.id)) {
+  if (!isDev && !isConsumable && !featuredSlot) {
+    return {
+      ok: false,
+      status: 403,
+      error:
+        "현재 12시간 상점 진열 목록에 없는 상품입니다. 다음 로테이션을 기다려 주세요.",
+    };
+  }
+  if (!isDev && isMystery && !rotation.mysteryAvailable) {
+    return {
+      ok: false,
+      status: 403,
+      error: "이번 12시간 상점에는 ??? 상품이 출현하지 않았습니다.",
+    };
+  }
+  if (!isDev && !isConsumable && p.ownedItems.includes(item.id)) {
     return { ok: false, status: 409, error: "이미 보유 중인 상품입니다." };
   }
-  if (p.level < item.minLevel) {
+  if (!isDev && p.level < item.minLevel) {
     return {
       ok: false,
       status: 403,
       error: `레벨 ${item.minLevel}부터 구매할 수 있습니다.`,
     };
   }
-  if (p.coins < item.price) {
+  const discountPct = featuredSlot?.featuredDiscountPct ?? 0;
+  const finalPrice = isDev
+    ? 0
+    : discountPct > 0
+      ? Math.max(1, Math.round(item.price * (1 - discountPct / 100)))
+      : item.price;
+
+  if (!isDev && p.coins < finalPrice) {
     return {
       ok: false,
       status: 400,
-      error: `코인이 부족합니다. (${item.price} COIN 필요)`,
+      error: `코인이 부족합니다. (${finalPrice} COIN 필요)`,
     };
   }
-  p.coins -= item.price;
+  p.coins = Math.max(0, p.coins - finalPrice);
   if (isConsumable) {
     p.bananaCount += 1;
   } else {
-    p.ownedItems.push(item.id);
+    if (!p.ownedItems.includes(item.id)) {
+      p.ownedItems.push(item.id);
+    }
     if (item.category === "avatar") p.avatarId = item.refId;
     else if (item.category === "background") p.bgId = item.refId;
     else if (item.category === "badge") p.equippedBadge = item.refId;
+    else if (item.category === "pet") p.petId = item.refId;
+    else if (item.category === "prop") p.propId = item.refId;
+    else if (item.category === "soundPack") p.soundPackId = item.refId;
+    else if (item.category === "fx") p.fxId = item.refId;
   }
   p.updatedAt = Date.now();
   saveDb();
@@ -849,7 +1036,7 @@ export function useBanana(args: {
     return { ok: false, status: 404, error: "플레이어를 찾을 수 없습니다." };
   }
   if (p.bananaCount <= 0) {
-    return { ok: false, status: 400, error: "보유한 바나나가 없습니다." };
+    return { ok: false, status: 400, error: "보유한 ??? 아이템이 없습니다." };
   }
   p.bananaCount -= 1;
   p.updatedAt = Date.now();
@@ -870,11 +1057,11 @@ export function recordMiniGameReward(args: {
   const p = db.players[args.username];
   if (!p) return null;
   ensureDailyQuests(p);
-  const safeMax = Math.max(1, Math.min(20, Math.round(args.maxScore)));
+  const safeMax = Math.max(1, Math.min(200, Math.round(args.maxScore)));
   const safeScore = Math.max(0, Math.min(safeMax, Math.round(args.score)));
   const ratio = safeScore / safeMax;
-  const gainedXp = 10 + Math.round(ratio * 25);
-  const coinsEarned = 15 + Math.round(ratio * 35);
+  const gainedXp = 14 + Math.round(ratio * 24);
+  const coinsEarned = 15 + Math.round(ratio * 25);
 
   const xpResult = addPlayerXpAndLeague(p, gainedXp, coinsEarned);
   if (p.dailyQuests["minigame_1"]) {
@@ -896,11 +1083,79 @@ export function recordMiniGameReward(args: {
   };
 }
 
+export function recordBattleResult(args: {
+  username: string;
+  interviewerId: string;
+  won: boolean;
+  damageDealt: number;
+  onlineSet?: Set<string>;
+}) {
+  const p = db.players[args.username];
+  if (!p) return null;
+  ensureDailyQuests(p);
+
+  const difficultyBonus =
+    args.interviewerId === "pressure_prof"
+      ? 16
+      : args.interviewerId === "strict_officer"
+        ? 10
+        : 5;
+
+  if (args.won) {
+    p.battleWins += 1;
+    p.battleStreak += 1;
+    if (!p.achievements.includes("battle_first")) {
+      p.achievements.push("battle_first");
+    }
+    if (p.battleStreak >= 3 && !p.achievements.includes("battle_streak_3")) {
+      p.achievements.push("battle_streak_3");
+    }
+    if (
+      args.interviewerId === "pressure_prof" &&
+      !p.achievements.includes("battle_prof_slayer")
+    ) {
+      p.achievements.push("battle_prof_slayer");
+    }
+  } else {
+    p.battleStreak = 0;
+  }
+
+  const gainedXp = args.won
+    ? 24 + difficultyBonus + Math.min(16, Math.round(args.damageDealt / 15))
+    : 8;
+  const coinsEarned = args.won ? 24 + difficultyBonus : 8;
+  const xpResult = addPlayerXpAndLeague(p, gainedXp, coinsEarned);
+
+  if (p.dailyQuests["minigame_1"]) {
+    p.dailyQuests["minigame_1"].progress = Math.max(
+      1,
+      p.dailyQuests["minigame_1"].progress,
+    );
+  }
+
+  p.updatedAt = Date.now();
+  saveDb();
+
+  return {
+    state: toSelfState(p, args.onlineSet),
+    gainedXp,
+    coinsEarned,
+    leveledUp: xpResult.leveledUp,
+    oldLevel: xpResult.oldLevel,
+    newLevel: xpResult.newLevel,
+    unlocked: xpResult.unlocked,
+  };
+}
+
 export function updateCosmetics(args: {
   username: string;
   avatarId?: unknown;
   bgId?: unknown;
   badgeId?: unknown;
+  petId?: unknown;
+  propId?: unknown;
+  soundPackId?: unknown;
+  fxId?: unknown;
   bio?: unknown;
   onlineSet?: Set<string>;
 }):
@@ -911,20 +1166,22 @@ export function updateCosmetics(args: {
     return { ok: false, status: 404, error: "플레이어를 찾을 수 없습니다." };
   }
 
+  const isDev = p.username === DEV_ADMIN_USERNAME;
+
   if (typeof args.avatarId === "string") {
     const found = AVATAR_CATALOG.find((a) => a.id === args.avatarId);
     if (!found) {
       return { ok: false, status: 400, error: "존재하지 않는 아바타입니다." };
     }
-    const shopOwned = p.ownedItems.includes(`avatar:${found.id}`);
-    if (found.shopPrice && !shopOwned) {
+    const shopOwned = isDev || p.ownedItems.includes(`avatar:${found.id}`);
+    if (!isDev && found.shopPrice && !shopOwned) {
       return {
         ok: false,
         status: 403,
         error: "상점에서 먼저 구매해야 장착할 수 있습니다.",
       };
     }
-    if (!found.shopPrice && p.level < found.minLevel) {
+    if (!isDev && !found.shopPrice && p.level < found.minLevel) {
       return {
         ok: false,
         status: 403,
@@ -939,15 +1196,15 @@ export function updateCosmetics(args: {
     if (!found) {
       return { ok: false, status: 400, error: "존재하지 않는 배경입니다." };
     }
-    const shopOwned = p.ownedItems.includes(`bg:${found.id}`);
-    if (found.shopPrice && !shopOwned) {
+    const shopOwned = isDev || p.ownedItems.includes(`bg:${found.id}`);
+    if (!isDev && found.shopPrice && !shopOwned) {
       return {
         ok: false,
         status: 403,
         error: "상점에서 먼저 구매해야 장착할 수 있습니다.",
       };
     }
-    if (!found.shopPrice && p.level < found.minLevel) {
+    if (!isDev && !found.shopPrice && p.level < found.minLevel) {
       return {
         ok: false,
         status: 403,
@@ -963,7 +1220,9 @@ export function updateCosmetics(args: {
       return { ok: false, status: 400, error: "존재하지 않는 칭호입니다." };
     }
     const shopOwned =
-      found.shopPrice === 0 || p.ownedItems.includes(`badge:${found.id}`);
+      isDev ||
+      found.shopPrice === 0 ||
+      p.ownedItems.includes(`badge:${found.id}`);
     if (!shopOwned) {
       return {
         ok: false,
@@ -972,6 +1231,106 @@ export function updateCosmetics(args: {
       };
     }
     p.equippedBadge = found.id;
+  }
+
+  if (typeof args.petId === "string") {
+    const found = PET_CATALOG.find((pet) => pet.id === args.petId);
+    if (!found) {
+      return { ok: false, status: 400, error: "존재하지 않는 펫입니다." };
+    }
+    const shopOwned = isDev || p.ownedItems.includes(`pet:${found.id}`);
+    if (!isDev && found.shopPrice && !shopOwned) {
+      return {
+        ok: false,
+        status: 403,
+        error: "상점에서 먼저 구매해야 합니다.",
+      };
+    }
+    if (!isDev && !found.shopPrice && p.level < found.minLevel) {
+      return {
+        ok: false,
+        status: 403,
+        error: `레벨 ${found.minLevel} 달성 후 해금됩니다.`,
+      };
+    }
+    p.petId = found.id;
+  }
+
+  if (typeof args.propId === "string") {
+    const found = PROP_CATALOG.find((prop) => prop.id === args.propId);
+    if (!found) {
+      return {
+        ok: false,
+        status: 400,
+        error: "존재하지 않는 책상 소품입니다.",
+      };
+    }
+    const shopOwned = isDev || p.ownedItems.includes(`prop:${found.id}`);
+    if (!isDev && found.shopPrice && !shopOwned) {
+      return {
+        ok: false,
+        status: 403,
+        error: "상점에서 먼저 구매해야 합니다.",
+      };
+    }
+    if (!isDev && !found.shopPrice && p.level < found.minLevel) {
+      return {
+        ok: false,
+        status: 403,
+        error: `레벨 ${found.minLevel} 달성 후 해금됩니다.`,
+      };
+    }
+    p.propId = found.id;
+  }
+
+  if (typeof args.soundPackId === "string") {
+    const found = SOUND_PACK_CATALOG.find((sp) => sp.id === args.soundPackId);
+    if (!found) {
+      return {
+        ok: false,
+        status: 400,
+        error: "존재하지 않는 사운드 팩입니다.",
+      };
+    }
+    const shopOwned = isDev || p.ownedItems.includes(`soundPack:${found.id}`);
+    if (!isDev && found.shopPrice && !shopOwned) {
+      return {
+        ok: false,
+        status: 403,
+        error: "상점에서 먼저 구매해야 합니다.",
+      };
+    }
+    if (!isDev && !found.shopPrice && p.level < found.minLevel) {
+      return {
+        ok: false,
+        status: 403,
+        error: `레벨 ${found.minLevel} 달성 후 해금됩니다.`,
+      };
+    }
+    p.soundPackId = found.id;
+  }
+
+  if (typeof args.fxId === "string") {
+    const found = FX_CATALOG.find((fx) => fx.id === args.fxId);
+    if (!found) {
+      return { ok: false, status: 400, error: "존재하지 않는 이펙트입니다." };
+    }
+    const shopOwned = isDev || p.ownedItems.includes(`fx:${found.id}`);
+    if (!isDev && found.shopPrice && !shopOwned) {
+      return {
+        ok: false,
+        status: 403,
+        error: "상점에서 먼저 구매해야 합니다.",
+      };
+    }
+    if (!isDev && !found.shopPrice && p.level < found.minLevel) {
+      return {
+        ok: false,
+        status: 403,
+        error: `레벨 ${found.minLevel} 달성 후 해금됩니다.`,
+      };
+    }
+    p.fxId = found.id;
   }
 
   if (typeof args.bio === "string") {

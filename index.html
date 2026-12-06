@@ -3,32 +3,44 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>passgate · 입시 면접 연습</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>passgate · AI 입시 면접 코칭</title>
     <meta
       name="description"
-      content="자기소개서 기반 맞춤 질문으로 고입·대입 면접을 실전처럼 연습하세요."
+      content="지원 학교 맞춤 분석과 자기소개서 기반 심층 질문으로 고입·대입 면접을 실전처럼 대비하세요."
     />
-    <meta property="og:title" content="passgate · 입시 면접 연습" />
+    <meta property="og:title" content="passgate · AI 입시 면접 코칭" />
     <meta
       property="og:description"
-      content="자기소개서 기반 맞춤 질문으로 고입·대입 면접을 실전처럼 연습하세요."
+      content="지원 학교 맞춤 분석과 자기소개서 기반 심층 질문으로 고입·대입 면접을 실전처럼 대비하세요."
     />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
       rel="stylesheet"
-      href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Silkscreen:wght@400;700&display=swap"
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Noto+Sans+KR:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap"
     />
-    <link
-      rel="stylesheet"
-      href="https://cdn.jsdelivr.net/gh/neodgm/neodgm-webfont@latest/neodgm/style.css"
-    />
-    <link
-      rel="stylesheet"
-      href="https://cdn.jsdelivr.net/npm/galmuri/dist/galmuri.css"
-    />
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem("passgate_theme");
+          var prefersDark =
+            window.matchMedia &&
+            window.matchMedia("(prefers-color-scheme: dark)").matches;
+          var resolved =
+            saved === "dark" || saved === "light"
+              ? saved
+              : prefersDark
+                ? "dark"
+                : "light";
+          document.documentElement.classList.remove("light", "dark");
+          document.documentElement.classList.add(resolved);
+          document.documentElement.dataset.theme = resolved;
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>
