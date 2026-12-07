@@ -111,12 +111,14 @@ export default function AdminScreen({
     setError(null);
     setNotice(null);
     try {
-      const { creditsAfter, passExpiresAt } = await approvePaymentRequest(item);
+      const { creditsAfter, passExpiresAt, hasPremium } =
+        await approvePaymentRequest(item);
       await syncAdminApprovalApi({
         targetUid: item.uid,
         planType: item.planType,
         creditsAfter,
         passExpiresAt,
+        hasPremium,
       });
       setNotice(
         `${item.depositorName} (${item.email}) 님의 ${getPlanLabel(
@@ -155,19 +157,19 @@ export default function AdminScreen({
   return (
     <div className="min-h-screen flex flex-col bg-canvas">
       <header className="border-b border-border bg-header backdrop-blur sticky top-0 z-20">
-        <div className="max-w-5xl mx-auto px-6 h-16 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0">
+        <div className="max-w-5xl mx-auto px-3.5 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-4">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <button
               type="button"
               onClick={onBackHome}
-              className="inline-flex items-center gap-1.5 text-xs font-kr font-medium text-ink-muted hover:text-ink whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 text-xs font-kr font-medium text-ink-muted hover:text-ink whitespace-nowrap min-h-[38px]"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               홈으로
             </button>
             <span className="text-border-strong">|</span>
             <PassgateLogo size={24} />
-            <span className="font-kr text-xs font-semibold text-accent-ink hidden sm:inline">
+            <span className="font-kr text-xs font-semibold text-accent-ink hidden sm:inline truncate">
               관리자 결제 승인 (/admin)
             </span>
           </div>
@@ -178,19 +180,19 @@ export default function AdminScreen({
                 type="button"
                 disabled={loading}
                 onClick={() => void loadRequests()}
-                className="pg-btn px-3 py-1.5 text-xs font-kr"
+                className="pg-btn px-2.5 sm:px-3 py-1.5 min-h-[38px] text-xs font-kr"
               >
                 <RefreshCw
                   className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`}
                 />
-                새로고침
+                <span className="hidden sm:inline">새로고침</span>
               </button>
             )}
           </div>
         </div>
       </header>
 
-      <main className="flex-1 max-w-5xl w-full mx-auto px-6 py-8 sm:py-10 space-y-6">
+      <main className="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-10 space-y-5 sm:space-y-6">
         {!isGoogleSignedIn ? (
           <section className="pg-card p-6 sm:p-8 max-w-lg mx-auto space-y-4 text-center">
             <ShieldAlert className="w-8 h-8 text-warning-ink mx-auto" />
@@ -277,7 +279,8 @@ export default function AdminScreen({
                   </h1>
                   <p className="font-kr text-xs text-ink-muted mt-0.5">
                     승인 시 3회 이용권은 +3회 적립, 7일 사용권은 승인 시점부터
-                    7일간 이용 가능하도록 자동 갱신됩니다.
+                    7일간 이용 가능하며, 프리미엄 기능(200원)은 즉시 영구
+                    해금됩니다.
                   </p>
                 </div>
                 <div className="text-xs font-kr text-ink-subtle text-left sm:text-right">
@@ -301,7 +304,7 @@ export default function AdminScreen({
             </section>
 
             <div className="flex items-center justify-between gap-3 flex-wrap">
-              <div className="inline-flex items-center gap-1 p-1 bg-surface-muted rounded-lg">
+              <div className="inline-flex items-center gap-1 p-1 bg-surface-muted rounded-lg overflow-x-auto scrollbar-none max-w-full">
                 {(
                   [
                     { id: "pending", label: `대기 중 (${pendingCount})` },
@@ -314,7 +317,7 @@ export default function AdminScreen({
                     key={tab.id}
                     type="button"
                     onClick={() => setFilter(tab.id)}
-                    className={`px-3 py-1.5 text-xs font-kr font-medium rounded-md transition-colors ${
+                    className={`px-3 py-1.5 min-h-[38px] sm:min-h-0 text-xs font-kr font-medium rounded-md transition-colors whitespace-nowrap ${
                       filter === tab.id
                         ? "bg-surface text-ink shadow-sm font-semibold"
                         : "text-ink-subtle hover:text-ink"
@@ -398,12 +401,12 @@ export default function AdminScreen({
                       </div>
 
                       {item.status === "pending" && (
-                        <div className="flex items-center gap-2 shrink-0">
+                        <div className="flex items-center gap-2 w-full sm:w-auto shrink-0">
                           <button
                             type="button"
                             disabled={Boolean(busyId)}
                             onClick={() => void handleApprove(item)}
-                            className="pg-btn-primary px-4 py-2 text-xs font-kr"
+                            className="pg-btn-primary flex-1 sm:flex-initial px-4 py-2 min-h-[44px] sm:min-h-0 text-xs font-kr"
                           >
                             {isBusy ? (
                               <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -416,7 +419,7 @@ export default function AdminScreen({
                             type="button"
                             disabled={Boolean(busyId)}
                             onClick={() => void handleReject(item)}
-                            className="pg-btn px-3.5 py-2 text-xs font-kr text-danger-ink hover:border-danger-border"
+                            className="pg-btn flex-1 sm:flex-initial px-3.5 py-2 min-h-[44px] sm:min-h-0 text-xs font-kr text-danger-ink hover:border-danger-border"
                           >
                             <XCircle className="w-3.5 h-3.5" />
                             반려

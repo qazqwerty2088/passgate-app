@@ -2,7 +2,9 @@ import type {
   AcademicRecords,
   FeedbackSummary,
   InterviewLevel,
+  InterviewMode,
   InterviewQuestion,
+  InterviewTone,
   InterviewerId,
   PreselectedSchool,
   PreviousTurnContext,
@@ -34,6 +36,7 @@ export type EntitlementSnapshot = {
   credits?: number;
   passExpiresAt?: number;
   hasActivePass?: boolean;
+  hasPremium?: boolean;
   dailyPassCount?: number;
   dailyPassLimit?: number;
   dailyPassRemaining?: number;
@@ -45,6 +48,7 @@ export class AiRequestError extends Error {
   credits?: number;
   passExpiresAt?: number;
   hasActivePass?: boolean;
+  hasPremium?: boolean;
   dailyPassCount?: number;
   dailyPassLimit?: number;
   dailyPassRemaining?: number;
@@ -69,6 +73,9 @@ export class AiRequestError extends Error {
       }
       if (typeof entitlements.hasActivePass === "boolean") {
         this.hasActivePass = entitlements.hasActivePass;
+      }
+      if (typeof entitlements.hasPremium === "boolean") {
+        this.hasPremium = entitlements.hasPremium;
       }
       if (typeof entitlements.dailyPassCount === "number") {
         this.dailyPassCount = entitlements.dailyPassCount;
@@ -98,6 +105,7 @@ export type CreditsSummary = {
   credits: number;
   passExpiresAt: number;
   hasActivePass: boolean;
+  hasPremium?: boolean;
   dailyPassCount: number;
   dailyPassLimit: number;
   dailyPassRemaining: number;
@@ -113,6 +121,7 @@ export type GenerateQuestionsResult = {
   creditsRemaining?: number;
   passExpiresAt?: number;
   hasActivePass?: boolean;
+  hasPremium?: boolean;
   dailyPassCount?: number;
   dailyPassLimit?: number;
   dailyPassRemaining?: number;
@@ -139,6 +148,7 @@ async function postJson<T>(
       credits?: number;
       passExpiresAt?: number;
       hasActivePass?: boolean;
+      hasPremium?: boolean;
       dailyPassCount?: number;
       dailyPassLimit?: number;
       dailyPassRemaining?: number;
@@ -155,6 +165,9 @@ async function postJson<T>(
             : {}),
           ...(typeof data.hasActivePass === "boolean"
             ? { hasActivePass: data.hasActivePass }
+            : {}),
+          ...(typeof data.hasPremium === "boolean"
+            ? { hasPremium: data.hasPremium }
             : {}),
           ...(typeof data.dailyPassCount === "number"
             ? { dailyPassCount: data.dailyPassCount }
@@ -224,12 +237,19 @@ export async function syncAdminApprovalApi(args: {
   planType: PaymentPlanType;
   creditsAfter?: number;
   passExpiresAt?: number;
-}): Promise<{ ok: boolean; credits?: number; passExpiresAt?: number }> {
+  hasPremium?: boolean;
+}): Promise<{
+  ok: boolean;
+  credits?: number;
+  passExpiresAt?: number;
+  hasPremium?: boolean;
+}> {
   try {
     return await postJson<{
       ok: boolean;
       credits?: number;
       passExpiresAt?: number;
+      hasPremium?: boolean;
     }>("/api/admin/sync-approval", args, 12000);
   } catch {
     return { ok: false };
@@ -402,6 +422,9 @@ export async function generateQuestions(
   schoolBriefing: SchoolBriefing | null = null,
   academicRecords: AcademicRecords | null = null,
   interviewSessionId?: string | null,
+  modeKind?: InterviewMode["kind"],
+  durationMinutes?: number,
+  interviewTone: InterviewTone = "formal",
 ): Promise<GenerateQuestionsResult> {
   if (await canUseServerAiWithAuth()) {
     try {
@@ -411,6 +434,7 @@ export async function generateQuestions(
         creditsRemaining?: number;
         passExpiresAt?: number;
         hasActivePass?: boolean;
+        hasPremium?: boolean;
         dailyPassCount?: number;
         dailyPassLimit?: number;
         dailyPassRemaining?: number;
@@ -420,11 +444,14 @@ export async function generateQuestions(
         count,
         excludeQuestions,
         interviewerId,
+        interviewTone,
         previousTurns,
         targetSchool,
         schoolBriefing,
         academicRecords,
         ...(interviewSessionId ? { interviewSessionId } : {}),
+        ...(modeKind ? { modeKind } : {}),
+        ...(typeof durationMinutes === "number" ? { durationMinutes } : {}),
       });
       if (Array.isArray(data.questions) && data.questions.length > 0) {
         return {
@@ -442,6 +469,9 @@ export async function generateQuestions(
           ...(typeof data.hasActivePass === "boolean"
             ? { hasActivePass: data.hasActivePass }
             : {}),
+          ...(typeof data.hasPremium === "boolean"
+            ? { hasPremium: data.hasPremium }
+            : {}),
           ...(typeof data.dailyPassCount === "number"
             ? { dailyPassCount: data.dailyPassCount }
             : {}),
@@ -457,9 +487,12 @@ export async function generateQuestions(
       if (
         e instanceof AiRequestError &&
         (e.status === 402 ||
+          e.status === 403 ||
           e.status === 429 ||
           e.code === "INSUFFICIENT_CREDITS" ||
           e.code === "DAILY_PASS_LIMIT_REACHED" ||
+          e.code === "PASS_REQUIRED_FOR_UNLIMITED" ||
+          e.code === "PREMIUM_REQUIRED_FOR_TIMED_CUSTOM" ||
           e.status === 401)
       ) {
         throw e;
@@ -499,6 +532,7 @@ export async function evaluateMidAnswerInterrupt(args: {
   partialAnswer: string;
   resume: string;
   interviewerId?: InterviewerId;
+  interviewTone?: InterviewTone;
   targetSchool?: string;
   schoolBriefing?: SchoolBriefing | null;
   academicRecords?: AcademicRecords | null;
@@ -512,6 +546,7 @@ export async function evaluateMidAnswerInterrupt(args: {
         partialAnswer: args.partialAnswer.slice(0, 2000),
         resume: args.resume.slice(0, 8000),
         interviewerId: args.interviewerId ?? "warm_mentor",
+        interviewTone: args.interviewTone ?? "formal",
         targetSchool: args.targetSchool ?? "",
         schoolBriefing: args.schoolBriefing ?? null,
         academicRecords: args.academicRecords ?? null,
@@ -538,6 +573,7 @@ export async function generateFollowUp(args: {
   difficulty: InterviewQuestion["difficulty"];
   turnIndex: number;
   interviewerId?: InterviewerId;
+  interviewTone?: InterviewTone;
   previousTurns?: PreviousTurnContext[];
   targetSchool?: string;
   schoolBriefing?: SchoolBriefing | null;
@@ -556,6 +592,7 @@ export async function generateFollowUp(args: {
         answer: args.answer.slice(0, 4000),
         resume: args.resume.slice(0, 8000),
         interviewerId: args.interviewerId ?? "warm_mentor",
+        interviewTone: args.interviewTone ?? "formal",
         previousTurns: args.previousTurns ?? [],
         targetSchool: args.targetSchool ?? "",
         schoolBriefing: args.schoolBriefing ?? null,
@@ -581,6 +618,7 @@ export type FeedbackResult = {
   creditsRemaining?: number;
   passExpiresAt?: number;
   hasActivePass?: boolean;
+  hasPremium?: boolean;
   dailyPassCount?: number;
   dailyPassLimit?: number;
   dailyPassRemaining?: number;
@@ -616,6 +654,7 @@ export async function generateFeedback(
       creditsRemaining?: number;
       passExpiresAt?: number;
       hasActivePass?: boolean;
+      hasPremium?: boolean;
       dailyPassCount?: number;
       dailyPassLimit?: number;
       dailyPassRemaining?: number;
@@ -642,6 +681,9 @@ export async function generateFeedback(
           : {}),
         ...(typeof data.hasActivePass === "boolean"
           ? { hasActivePass: data.hasActivePass }
+          : {}),
+        ...(typeof data.hasPremium === "boolean"
+          ? { hasPremium: data.hasPremium }
           : {}),
         ...(typeof data.dailyPassCount === "number"
           ? { dailyPassCount: data.dailyPassCount }

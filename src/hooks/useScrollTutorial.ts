@@ -31,7 +31,44 @@ export function useScrollTutorial(
         document.documentElement.scrollHeight - window.innerHeight,
       );
       setScrollProgress(Math.min(1, Math.max(0, y / maxScroll)));
-      setIsScrolled(y > 90);
+      setIsScrolled(y > 60);
+
+      const viewportH = window.innerHeight || 800;
+      const readingAnchor = viewportH * 0.42;
+      let nextActive: TutorialStepId | null = null;
+      const newlyVisible: TutorialStepId[] = [];
+
+      for (const sid of sectionIds) {
+        const el = document.getElementById(`tut-section-${sid}`);
+        if (!el) continue;
+        const rect = el.getBoundingClientRect();
+        if (rect.top <= viewportH * 0.92 && rect.bottom >= 0) {
+          newlyVisible.push(sid);
+        }
+        if (rect.top <= readingAnchor && rect.bottom > 80) {
+          nextActive = sid;
+        }
+      }
+
+      if (newlyVisible.length > 0) {
+        setRevealedIds((prev) => {
+          let changed = false;
+          for (const sid of newlyVisible) {
+            if (!prev.has(sid)) {
+              changed = true;
+              break;
+            }
+          }
+          if (!changed) return prev;
+          const next = new Set(prev);
+          for (const sid of newlyVisible) next.add(sid);
+          return next;
+        });
+      }
+
+      if (nextActive) {
+        setActiveStep(nextActive);
+      }
     };
 
     const onScroll = () => {
@@ -47,7 +84,7 @@ export function useScrollTutorial(
       window.removeEventListener("scroll", onScroll);
       window.removeEventListener("resize", onScroll);
     };
-  }, [enabled]);
+  }, [enabled, sectionIds]);
 
   useEffect(() => {
     if (!enabled || typeof window === "undefined") return;
@@ -86,42 +123,15 @@ export function useScrollTutorial(
           return changed ? next : prev;
         });
       },
-      { threshold: 0.12, rootMargin: "0px 0px -40px 0px" },
-    );
-
-    const activeObserver = new IntersectionObserver(
-      (entries) => {
-        let bestId: TutorialStepId | null = null;
-        let bestRatio = 0;
-        for (const entry of entries) {
-          if (entry.isIntersecting && entry.intersectionRatio >= bestRatio) {
-            const sid = entry.target.getAttribute(
-              "data-tutorial-step",
-            ) as TutorialStepId | null;
-            if (sid) {
-              bestRatio = entry.intersectionRatio;
-              bestId = sid;
-            }
-          }
-        }
-        if (bestId) {
-          setActiveStep(bestId);
-        }
-      },
-      {
-        threshold: [0.15, 0.35, 0.6],
-        rootMargin: "-18% 0px -38% 0px",
-      },
+      { threshold: 0.06, rootMargin: "0px 0px -24px 0px" },
     );
 
     for (const { el } of elements) {
       revealObserver.observe(el);
-      activeObserver.observe(el);
     }
 
     return () => {
       revealObserver.disconnect();
-      activeObserver.disconnect();
     };
   }, [enabled, sectionIds]);
 

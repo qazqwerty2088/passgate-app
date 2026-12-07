@@ -72,11 +72,13 @@ function MiniTutorialAnimation({ step }: { step: TutorialStepId }) {
     return (
       <div
         key="criteria"
-        className="h-14 rounded-lg border border-border bg-surface-muted px-3 py-2 flex flex-col justify-center gap-1.5 animate-pg-tut-step"
+        className="min-h-[64px] rounded-lg border border-border bg-surface-muted px-3 py-2.5 flex flex-col justify-center gap-2 animate-pg-tut-step"
       >
-        <div className="flex items-center justify-between text-[10px] font-kr text-ink-muted">
-          <span className="font-semibold text-accent-ink">1. 핵심 결론</span>
-          <span>2. 직접 한 역할</span>
+        <div className="flex items-center justify-between gap-2 text-[11px] font-kr text-ink-muted leading-none">
+          <span className="font-semibold text-accent-ink whitespace-nowrap">
+            1. 핵심 결론
+          </span>
+          <span className="whitespace-nowrap">2. 직접 한 역할</span>
         </div>
         <div className="grid grid-cols-12 gap-1.5 items-center">
           <div className="col-span-5 h-2 rounded-sm bg-accent/25 overflow-hidden">
@@ -94,21 +96,21 @@ function MiniTutorialAnimation({ step }: { step: TutorialStepId }) {
     return (
       <div
         key="compare"
-        className="h-14 rounded-lg border border-border bg-surface-muted px-3 py-2 flex flex-col justify-center gap-1.5 animate-pg-tut-step"
+        className="min-h-[64px] rounded-lg border border-border bg-surface-muted px-3 py-2.5 flex flex-col justify-center gap-2 animate-pg-tut-step"
       >
-        <div className="relative grid grid-cols-2 rounded-md border border-border bg-surface p-0.5 text-[10px] font-kr font-semibold overflow-hidden">
+        <div className="relative grid grid-cols-2 items-center rounded-md border border-border bg-surface p-0.5 text-[11px] font-kr font-semibold overflow-hidden">
           <div
             aria-hidden="true"
-            className="absolute inset-y-0.5 left-0.5 w-[calc(50%-2px)] rounded-sm bg-accent-soft border border-accent-border animate-pg-tut-toggle"
+            className="absolute top-0.5 bottom-0.5 left-0.5 w-[calc(50%-2px)] rounded-sm bg-accent-soft border border-accent-border animate-pg-tut-toggle"
           />
-          <span className="relative z-10 text-center py-0.5 text-ink">
+          <span className="relative z-10 flex items-center justify-center py-1 px-1 text-ink leading-none whitespace-nowrap">
             고입 · 자기주도
           </span>
-          <span className="relative z-10 text-center py-0.5 text-ink-muted">
+          <span className="relative z-10 flex items-center justify-center py-1 px-1 text-ink-muted leading-none whitespace-nowrap">
             대입 · 전공논리
           </span>
         </div>
-        <p className="text-[10px] font-kr text-ink-subtle text-center">
+        <p className="text-[11px] font-kr text-ink-subtle text-center leading-snug break-keep">
           지원 단계에 따라 평가 기준이 자동 전환됩니다
         </p>
       </div>
@@ -119,15 +121,15 @@ function MiniTutorialAnimation({ step }: { step: TutorialStepId }) {
     return (
       <div
         key="schools"
-        className="h-14 rounded-lg border border-border bg-surface-muted px-3 py-2 flex items-center justify-between gap-2 animate-pg-tut-step"
+        className="min-h-[64px] rounded-lg border border-border bg-surface-muted px-3 py-2.5 flex items-center justify-between gap-2 animate-pg-tut-step"
       >
-        <div className="flex items-center gap-1.5 rounded-md border border-border bg-surface px-2 py-1 min-w-0 flex-1">
-          <Search className="w-3 h-3 text-accent-ink shrink-0" />
-          <span className="font-kr text-[11px] font-semibold text-ink truncate">
+        <div className="flex items-center gap-1.5 rounded-md border border-border bg-surface px-2.5 py-1.5 min-w-0 flex-1">
+          <Search className="w-3.5 h-3.5 text-accent-ink shrink-0" />
+          <span className="font-kr text-[11px] font-semibold text-ink leading-none whitespace-nowrap">
             전남외고
           </span>
         </div>
-        <div className="rounded-md border border-accent-border bg-accent-soft px-2 py-1 text-[10px] font-kr font-semibold text-accent-ink shrink-0 animate-pg-tut-float">
+        <div className="rounded-md border border-accent-border bg-accent-soft px-2.5 py-1.5 text-[11px] font-kr font-semibold text-accent-ink leading-none whitespace-nowrap shrink-0 animate-pg-tut-float">
           전남외국어고 · 특목고
         </div>
       </div>
@@ -138,7 +140,7 @@ function MiniTutorialAnimation({ step }: { step: TutorialStepId }) {
     return (
       <div
         key="flow"
-        className="h-14 rounded-lg border border-border bg-surface-muted px-3 py-2 flex items-center gap-3 animate-pg-tut-step"
+        className="min-h-[64px] rounded-lg border border-border bg-surface-muted px-3 py-2.5 flex items-center gap-3 animate-pg-tut-step"
       >
         <div className="relative w-8 h-8 rounded-full border border-accent-border bg-accent-soft flex items-center justify-center shrink-0">
           <span
@@ -147,17 +149,19 @@ function MiniTutorialAnimation({ step }: { step: TutorialStepId }) {
           />
           <Mic className="w-3.5 h-3.5 text-accent-ink" />
         </div>
-        <div className="flex-1 min-w-0 space-y-1">
-          <div className="flex items-center justify-between">
-            <div className="flex items-end gap-1 h-3">
-              <span className="w-1 h-3 rounded-sm bg-accent animate-pg-wave-1" />
-              <span className="w-1 h-3 rounded-sm bg-accent animate-pg-wave-2" />
-              <span className="w-1 h-3 rounded-sm bg-accent animate-pg-wave-3" />
-              <span className="font-kr text-[10px] font-semibold text-ink ml-1">
+        <div className="flex-1 min-w-0 space-y-1.5">
+          <div className="flex items-center justify-between gap-2 leading-none">
+            <div className="flex items-center gap-1 min-w-0">
+              <span className="flex items-end gap-0.5 h-3 shrink-0">
+                <span className="w-1 h-3 rounded-sm bg-accent animate-pg-wave-1" />
+                <span className="w-1 h-3 rounded-sm bg-accent animate-pg-wave-2" />
+                <span className="w-1 h-3 rounded-sm bg-accent animate-pg-wave-3" />
+              </span>
+              <span className="font-kr text-[11px] font-semibold text-ink ml-1 whitespace-nowrap">
                 답변 중 무제한
               </span>
             </div>
-            <span className="font-mono-num text-[10px] text-danger-ink font-semibold">
+            <span className="font-mono-num text-[11px] text-danger-ink font-semibold whitespace-nowrap shrink-0">
               멈춤 5s
             </span>
           </div>
@@ -172,20 +176,18 @@ function MiniTutorialAnimation({ step }: { step: TutorialStepId }) {
   return (
     <div
       key="faq"
-      className="h-14 rounded-lg border border-border bg-surface-muted px-3 py-2 flex items-center justify-between gap-2.5 animate-pg-tut-step"
+      className="min-h-[64px] rounded-lg border border-border bg-surface-muted px-3 py-2.5 flex items-center gap-2.5 animate-pg-tut-step"
     >
-      <div className="flex items-center gap-2 min-w-0">
-        <div className="w-7 h-7 rounded-md border border-success-border bg-success-soft flex items-center justify-center shrink-0 animate-pg-tut-float">
-          <ShieldCheck className="w-4 h-4 text-success" />
-        </div>
-        <div className="min-w-0">
-          <p className="font-kr text-[11px] font-semibold text-ink truncate">
-            자소서 원문 즉시 파기
-          </p>
-          <p className="font-kr text-[10px] text-ink-subtle truncate">
-            질문 생성 후 저장하지 않음
-          </p>
-        </div>
+      <div className="w-8 h-8 rounded-md border border-success-border bg-success-soft flex items-center justify-center shrink-0 animate-pg-tut-float">
+        <ShieldCheck className="w-4 h-4 text-success" />
+      </div>
+      <div className="min-w-0 flex-1 space-y-0.5">
+        <p className="font-kr text-[11px] font-semibold text-ink leading-snug break-keep">
+          자소서 원문 즉시 파기
+        </p>
+        <p className="font-kr text-[11px] text-ink-subtle leading-snug break-keep">
+          질문 생성 직후 삭제 · 서버 미저장
+        </p>
       </div>
     </div>
   );
@@ -226,7 +228,7 @@ export default function ScrollTutorialDock({
         type="button"
         onClick={onReopen}
         aria-label="스크롤 미니 튜토리얼 다시 열기"
-        className="fixed bottom-4 right-4 z-30 pg-btn px-3 py-1.5 text-xs font-kr shadow-md"
+        className="fixed bottom-3 right-3 sm:bottom-4 sm:right-4 z-30 pg-btn px-3 py-2 sm:py-1.5 text-xs font-kr shadow-md min-h-[40px] sm:min-h-0"
       >
         <Compass className="w-3.5 h-3.5 text-accent-ink" />
         튜토리얼 보기
@@ -252,7 +254,7 @@ export default function ScrollTutorialDock({
   return (
     <aside
       aria-label="스크롤 미니 튜토리얼"
-      className="fixed bottom-4 right-4 z-30 w-[min(308px,calc(100vw-2rem))] rounded-xl border border-border-strong bg-surface/95 backdrop-blur shadow-lg overflow-hidden animate-pg-tut-dock"
+      className="fixed bottom-2.5 left-2.5 right-2.5 sm:left-auto sm:bottom-4 sm:right-4 z-30 sm:w-[340px] rounded-xl border border-border-strong bg-surface/95 backdrop-blur shadow-lg overflow-hidden animate-pg-tut-dock"
     >
       {/* Top scroll progress bar using GPU scaleX */}
       <div className="h-0.5 w-full bg-surface-muted overflow-hidden">
@@ -262,66 +264,77 @@ export default function ScrollTutorialDock({
         />
       </div>
 
-      <div className="p-3 space-y-2">
-        {/* Header row */}
+      <div className="px-3 py-2 sm:p-3.5 sm:space-y-2.5">
+        {/* Header row (compact single-line dock on <sm mobile, header bar on sm+ tablet/desktop) */}
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 min-w-0">
+          <div className="flex items-center gap-1.5 min-w-0 leading-none">
             <span className="font-mono-num text-[11px] font-bold text-accent-ink shrink-0">
               {displayIndex} / {displayTotal}
             </span>
             <span className="text-ink-subtle text-[11px]" aria-hidden="true">
               ·
             </span>
-            <span className="font-kr text-[11px] font-semibold text-ink truncate">
+            <span className="hidden sm:inline font-kr text-[11px] font-semibold text-ink whitespace-nowrap">
               스크롤 가이드
+            </span>
+            {/* Mobile compact animated indicator + title inline so sticky dock stays <= 48px */}
+            <span className="sm:hidden flex items-end gap-0.5 h-2.5 shrink-0">
+              <span className="w-0.5 h-2.5 rounded-sm bg-accent animate-pg-wave-1" />
+              <span className="w-0.5 h-2.5 rounded-sm bg-accent animate-pg-wave-2" />
+              <span className="w-0.5 h-2.5 rounded-sm bg-accent animate-pg-wave-3" />
+            </span>
+            <span className="sm:hidden font-kr text-xs font-bold text-ink truncate">
+              {current.title}
             </span>
           </div>
 
-          <div className="flex items-center gap-1 shrink-0">
+          <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
             <button
               type="button"
               onClick={goPrev}
-              className="p-1 rounded hover:bg-surface-muted text-ink-subtle hover:text-ink transition-colors"
+              className="p-2 sm:p-1 rounded-md hover:bg-surface-muted text-ink-subtle hover:text-ink transition-colors min-w-[36px] min-h-[36px] sm:min-w-0 sm:min-h-0 flex items-center justify-center"
               aria-label="이전 튜토리얼 단계"
             >
-              <ChevronLeft className="w-3.5 h-3.5" />
+              <ChevronLeft className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
             </button>
             <button
               type="button"
               onClick={goNext}
-              className="p-1 rounded hover:bg-surface-muted text-ink-subtle hover:text-ink transition-colors"
+              className="p-2 sm:p-1 rounded-md hover:bg-surface-muted text-ink-subtle hover:text-ink transition-colors min-w-[36px] min-h-[36px] sm:min-w-0 sm:min-h-0 flex items-center justify-center"
               aria-label="다음 튜토리얼 단계"
             >
-              <ChevronRight className="w-3.5 h-3.5" />
+              <ChevronRight className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
             </button>
             <button
               type="button"
               onClick={onDismiss}
-              className="p-1 rounded hover:bg-surface-muted text-ink-subtle hover:text-ink transition-colors"
+              className="p-2 sm:p-1 rounded-md hover:bg-surface-muted text-ink-subtle hover:text-ink transition-colors min-w-[36px] min-h-[36px] sm:min-w-0 sm:min-h-0 flex items-center justify-center"
               aria-label="미니 튜토리얼 닫기"
             >
-              <X className="w-3.5 h-3.5" />
+              <X className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
             </button>
           </div>
         </div>
 
-        {/* Live animated visual for the scrolled section */}
-        <MiniTutorialAnimation step={current.id} />
+        {/* Live animated visual for the scrolled section (shown cleanly on tablet/desktop) */}
+        <div className="hidden sm:block">
+          <MiniTutorialAnimation step={current.id} />
+        </div>
 
-        {/* Title + 1-line explanation */}
-        <div className="space-y-0.5">
-          <p className="font-kr text-xs font-bold text-ink leading-snug">
+        {/* Title + 1-line explanation (full block on tablet/desktop) */}
+        <div className="hidden sm:block space-y-1">
+          <p className="font-kr text-xs font-bold text-ink leading-snug break-keep">
             {current.title}
           </p>
-          <p className="font-kr text-[11px] text-ink-muted leading-snug">
+          <p className="font-kr text-[11px] text-ink-muted leading-relaxed break-keep">
             {current.caption}
           </p>
         </div>
 
-        {/* Footer step indicators + compact CTA */}
-        <div className="pt-1 flex items-center justify-between gap-2">
+        {/* Footer step indicators + compact CTA (desktop/tablet) */}
+        <div className="hidden sm:flex pt-1 items-center justify-between gap-2">
           <div
-            className="flex items-center gap-1"
+            className="flex items-center gap-1.5"
             role="tablist"
             aria-label="튜토리얼 단계 선택"
           >

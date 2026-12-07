@@ -1,4 +1,4 @@
-export type PaymentPlanType = "credit_pack" | "seven_day_pass";
+export type PaymentPlanType = "credit_pack" | "seven_day_pass" | "premium";
 
 /**
  * 결제 계좌 및 관리자 권한 통합 설정 파일
@@ -25,6 +25,9 @@ export const PAYMENT_CONFIG = {
     days: 7,
     dailyLimit: 10,
   },
+  premium: {
+    price: 200,
+  },
 } as const;
 
 export function isAdminEmail(email?: string | null): boolean {
@@ -34,13 +37,17 @@ export function isAdminEmail(email?: string | null): boolean {
 }
 
 export function getPlanAmountKrw(planType: PaymentPlanType): number {
-  return planType === "seven_day_pass"
-    ? PAYMENT_CONFIG.sevenDayPass.price
-    : PAYMENT_CONFIG.creditPack.price;
+  if (planType === "seven_day_pass") return PAYMENT_CONFIG.sevenDayPass.price;
+  if (planType === "premium") return PAYMENT_CONFIG.premium.price;
+  return PAYMENT_CONFIG.creditPack.price;
 }
 
 export function getPlanLabel(planType: PaymentPlanType): string {
-  return planType === "seven_day_pass"
-    ? `7일 사용권 (${PAYMENT_CONFIG.sevenDayPass.price.toLocaleString()}원)`
-    : `${PAYMENT_CONFIG.creditPack.credits}회 이용권 (${PAYMENT_CONFIG.creditPack.price.toLocaleString()}원)`;
+  if (planType === "seven_day_pass") {
+    return `7일 사용권 (${PAYMENT_CONFIG.sevenDayPass.price.toLocaleString()}원)`;
+  }
+  if (planType === "premium") {
+    return `프리미엄 기능 (${PAYMENT_CONFIG.premium.price.toLocaleString()}원)`;
+  }
+  return `${PAYMENT_CONFIG.creditPack.credits}회 이용권 (${PAYMENT_CONFIG.creditPack.price.toLocaleString()}원)`;
 }

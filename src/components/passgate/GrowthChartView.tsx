@@ -11,7 +11,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { ArrowRight, History, TrendingUp } from "lucide-react";
+import { ArrowRight, History, Lock, TrendingUp } from "lucide-react";
 import {
   computeGrowthAnalytics,
   type GrowthPoint,
@@ -23,6 +23,8 @@ import type {
 
 type Props = {
   entries: InterviewHistoryEntry[];
+  hasPremium?: boolean;
+  onRequirePremium?: (() => void) | undefined;
   onStartInterview: () => void;
   onOpenHistory: () => void;
 };
@@ -78,12 +80,15 @@ function useChartPalette(): ChartPalette {
       attributeFilter: ["class"],
     });
 
-    const media = window.matchMedia("(prefers-color-scheme: dark)");
-    media.addEventListener("change", refresh);
+    const media =
+      typeof window.matchMedia === "function"
+        ? window.matchMedia("(prefers-color-scheme: dark)")
+        : null;
+    media?.addEventListener("change", refresh);
 
     return () => {
       observer.disconnect();
-      media.removeEventListener("change", refresh);
+      media?.removeEventListener("change", refresh);
     };
   }, []);
 
@@ -137,6 +142,8 @@ function GrowthTooltip({ active, payload }: CustomTooltipProps) {
 
 export default function GrowthChartView({
   entries,
+  hasPremium = false,
+  onRequirePremium,
   onStartInterview,
   onOpenHistory,
 }: Props) {
@@ -145,6 +152,7 @@ export default function GrowthChartView({
   const [metricView, setMetricView] = useState<"overall" | "domains">(
     "overall",
   );
+  const activeMetricView = hasPremium ? metricView : "overall";
 
   const filteredEntries = useMemo(() => {
     if (levelFilter === "all") return entries;
@@ -185,11 +193,11 @@ export default function GrowthChartView({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0 w-full sm:w-auto">
           <button
             type="button"
             onClick={onOpenHistory}
-            className="pg-btn px-3.5 py-2 text-xs font-kr"
+            className="pg-btn flex-1 sm:flex-initial px-3.5 py-2 text-xs font-kr min-h-[40px] sm:min-h-0"
           >
             <History className="w-3.5 h-3.5 text-ink-muted" />
             면접 기록 목록 보기
@@ -197,7 +205,7 @@ export default function GrowthChartView({
           <button
             type="button"
             onClick={onStartInterview}
-            className="pg-btn-primary px-3.5 py-2 text-xs font-kr"
+            className="pg-btn-primary flex-1 sm:flex-initial px-3.5 py-2 text-xs font-kr min-h-[40px] sm:min-h-0"
           >
             새 면접 연습
             <ArrowRight className="w-3.5 h-3.5" />
@@ -206,26 +214,26 @@ export default function GrowthChartView({
       </div>
 
       {/* KPI Strip */}
-      <dl className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="pg-card p-4 space-y-1">
+      <dl className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        <div className="pg-card p-3.5 sm:p-4 space-y-1">
           <dt className="font-kr text-xs text-ink-subtle">누적 연습 회차</dt>
           <dd className="font-mono-num text-xl font-bold text-ink">
             {analytics.totalRuns}회
           </dd>
         </div>
-        <div className="pg-card p-4 space-y-1">
+        <div className="pg-card p-3.5 sm:p-4 space-y-1">
           <dt className="font-kr text-xs text-ink-subtle">첫 면접 대비 변화</dt>
           <dd className={`font-mono-num text-xl font-bold ${deltaTone}`}>
             {deltaLabel}
           </dd>
         </div>
-        <div className="pg-card p-4 space-y-1">
+        <div className="pg-card p-3.5 sm:p-4 space-y-1">
           <dt className="font-kr text-xs text-ink-subtle">최근 3회 평균</dt>
           <dd className="font-mono-num text-xl font-bold text-ink">
             {analytics.recent3Avg !== null ? `${analytics.recent3Avg}점` : "—"}
           </dd>
         </div>
-        <div className="pg-card p-4 space-y-1">
+        <div className="pg-card p-3.5 sm:p-4 space-y-1">
           <dt className="font-kr text-xs text-ink-subtle">가장 오른 영역</dt>
           <dd className="font-kr text-base sm:text-lg font-bold text-ink truncate">
             {analytics.bestDomainLabel && analytics.bestDomainDelta !== null ? (
@@ -274,15 +282,15 @@ export default function GrowthChartView({
           </button>
         </div>
       ) : (
-        <div className="pg-card p-5 sm:p-6 space-y-5">
+        <div className="pg-card p-4 sm:p-6 space-y-5">
           {/* Chart Controls */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="inline-flex items-center gap-1 p-1 bg-surface-muted rounded-lg self-start">
+            <div className="flex sm:inline-flex items-center gap-1 p-1 bg-surface-muted rounded-lg w-full sm:w-auto overflow-x-auto scrollbar-none">
               <button
                 type="button"
                 onClick={() => setMetricView("overall")}
-                className={`px-3 py-1.5 text-xs font-kr font-medium rounded-md transition-colors ${
-                  metricView === "overall"
+                className={`px-3 py-1.5 text-xs font-kr font-medium rounded-md transition-colors whitespace-nowrap shrink-0 min-h-[36px] sm:min-h-0 ${
+                  activeMetricView === "overall"
                     ? "bg-surface text-ink shadow-sm font-semibold"
                     : "text-ink-subtle hover:text-ink"
                 }`}
@@ -291,14 +299,28 @@ export default function GrowthChartView({
               </button>
               <button
                 type="button"
-                onClick={() => setMetricView("domains")}
-                className={`px-3 py-1.5 text-xs font-kr font-medium rounded-md transition-colors ${
-                  metricView === "domains"
+                onClick={() => {
+                  if (!hasPremium) {
+                    onRequirePremium?.();
+                    return;
+                  }
+                  setMetricView("domains");
+                }}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-kr font-medium rounded-md transition-colors whitespace-nowrap shrink-0 min-h-[36px] sm:min-h-0 ${
+                  activeMetricView === "domains"
                     ? "bg-surface text-ink shadow-sm font-semibold"
                     : "text-ink-subtle hover:text-ink"
                 }`}
               >
-                영역별 성장 (내용·논리·태도)
+                {!hasPremium && (
+                  <Lock className="w-3 h-3 text-ink-placeholder" />
+                )}
+                <span>영역별 성장 (내용·논리·태도)</span>
+                {!hasPremium && (
+                  <span className="rounded bg-accent-soft px-1.5 py-0.5 text-[10px] font-semibold text-accent-ink">
+                    프리미엄 200원
+                  </span>
+                )}
               </button>
             </div>
 
@@ -314,7 +336,7 @@ export default function GrowthChartView({
                   key={tab.id}
                   type="button"
                   onClick={() => setLevelFilter(tab.id)}
-                  className={`px-2.5 py-1 text-xs font-kr font-medium rounded-md transition-colors ${
+                  className={`px-2.5 py-1.5 sm:py-1 text-xs font-kr font-medium rounded-md transition-colors whitespace-nowrap shrink-0 min-h-[34px] sm:min-h-0 ${
                     levelFilter === tab.id
                       ? "bg-surface text-ink shadow-sm font-semibold"
                       : "text-ink-subtle hover:text-ink"
@@ -334,8 +356,8 @@ export default function GrowthChartView({
           )}
 
           {/* Legend */}
-          <div className="flex flex-wrap items-center gap-5 text-xs font-kr text-ink-muted">
-            {metricView === "overall" ? (
+          <div className="flex flex-wrap items-center gap-4 sm:gap-5 text-xs font-kr text-ink-muted">
+            {activeMetricView === "overall" ? (
               <>
                 <span className="inline-flex items-center gap-2">
                   <span
@@ -379,12 +401,12 @@ export default function GrowthChartView({
           </div>
 
           {/* Recharts Canvas */}
-          <div className="w-full h-72 sm:h-80">
+          <div className="w-full h-60 sm:h-80">
             <ResponsiveContainer width="100%" height="100%">
-              {metricView === "overall" ? (
+              {activeMetricView === "overall" ? (
                 <AreaChart
                   data={analytics.points}
-                  margin={{ top: 10, right: 16, left: -12, bottom: 4 }}
+                  margin={{ top: 10, right: 10, left: -14, bottom: 4 }}
                 >
                   <defs>
                     <linearGradient
@@ -456,7 +478,7 @@ export default function GrowthChartView({
               ) : (
                 <LineChart
                   data={analytics.points}
-                  margin={{ top: 10, right: 16, left: -12, bottom: 4 }}
+                  margin={{ top: 10, right: 10, left: -14, bottom: 4 }}
                 >
                   <CartesianGrid
                     stroke={palette.border}
@@ -509,8 +531,40 @@ export default function GrowthChartView({
             </ResponsiveContainer>
           </div>
 
-          {/* Compact Chronological Table */}
-          <div className="pt-2 border-t border-border overflow-x-auto">
+          {/* Mobile Card List */}
+          <div className="sm:hidden divide-y divide-border border-t border-border">
+            {[...analytics.points].reverse().map((pt) => (
+              <div key={pt.id} className="py-3 space-y-1.5 font-kr text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="font-mono-num font-bold text-ink shrink-0">
+                      {pt.runLabel}
+                    </span>
+                    <span className="font-mono-num text-ink-subtle shrink-0">
+                      {pt.shortDate}
+                    </span>
+                    <span className="text-ink-subtle truncate">
+                      {pt.levelLabel}
+                    </span>
+                  </div>
+                  <span className="font-mono-num font-bold text-accent-ink shrink-0">
+                    {pt.overall}점
+                  </span>
+                </div>
+                <p className="font-medium text-ink truncate">{pt.school}</p>
+                {hasPremium && (
+                  <div className="flex items-center gap-3 text-[11px] text-ink-muted font-mono-num">
+                    <span>내용 {pt.content}</span>
+                    <span>논리 {pt.clarity}</span>
+                    <span>태도 {pt.attitude}</span>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+
+          {/* Compact Chronological Table (Tablet & Desktop) */}
+          <div className="hidden sm:block pt-2 border-t border-border overflow-x-auto">
             <table className="w-full text-left border-collapse font-kr text-xs">
               <thead>
                 <tr className="border-b border-border text-ink-subtle">
@@ -540,13 +594,13 @@ export default function GrowthChartView({
                       {pt.overall}점
                     </td>
                     <td className="py-2.5 px-3 font-mono-num text-ink-secondary text-right whitespace-nowrap">
-                      {pt.content}
+                      {hasPremium ? pt.content : "PRO"}
                     </td>
                     <td className="py-2.5 px-3 font-mono-num text-ink-secondary text-right whitespace-nowrap">
-                      {pt.clarity}
+                      {hasPremium ? pt.clarity : "PRO"}
                     </td>
                     <td className="py-2.5 pl-3 font-mono-num text-ink-secondary text-right whitespace-nowrap">
-                      {pt.attitude}
+                      {hasPremium ? pt.attitude : "PRO"}
                     </td>
                   </tr>
                 ))}

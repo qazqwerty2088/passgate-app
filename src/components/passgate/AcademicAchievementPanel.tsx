@@ -590,7 +590,139 @@ export default function AcademicAchievementPanel({
 
           {/* Fixed 1-1 through 3-2 Application-Style Grade Matrix */}
           <div>
-            <div className="overflow-x-auto">
+            {/* Mobile Stacked Subject Cards (< md) */}
+            <div className="md:hidden divide-y divide-border">
+              {subjectNames.map((subj) => {
+                const rowActive = subjectActiveStatus.get(subj) ?? false;
+                const rowMap = matrixMap.get(subj);
+                return (
+                  <div
+                    key={subj}
+                    className={`p-3.5 space-y-2.5 ${
+                      rowActive ? "bg-surface" : "bg-surface-muted/40"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className={`font-kr text-sm font-bold truncate ${
+                          rowActive
+                            ? "text-ink"
+                            : "text-ink-subtle line-through"
+                        }`}
+                      >
+                        {subj}
+                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => toggleSubjectRow(subj)}
+                          className={`inline-flex items-center gap-1 px-2.5 py-1.5 min-h-[36px] rounded text-xs font-kr font-semibold border transition-colors ${
+                            rowActive
+                              ? "border-accent-border bg-accent-soft text-accent-ink"
+                              : "border-border bg-surface text-ink-subtle"
+                          }`}
+                        >
+                          {rowActive ? (
+                            <>
+                              <Check className="w-3 h-3" />
+                              반영
+                            </>
+                          ) : (
+                            <>
+                              <X className="w-3 h-3" />
+                              미반영
+                            </>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={subjectNames.length <= 1}
+                          onClick={() => removeSubject(subj)}
+                          className="p-2 min-w-[36px] min-h-[36px] flex items-center justify-center text-ink-subtle hover:text-danger-ink disabled:opacity-30 rounded border border-border bg-surface"
+                          aria-label={`${subj} 모바일 과목 행 삭제`}
+                          title="과목 삭제"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                      {TERM_CODES.map((tc) => {
+                        const cell = rowMap?.get(tc);
+                        const isExcluded = cell
+                          ? Boolean(cell.excluded)
+                          : !rowActive;
+                        const val = cell?.grade ?? "";
+
+                        if (isExcluded) {
+                          return (
+                            <button
+                              key={tc}
+                              type="button"
+                              onClick={() => toggleSingleCell(subj, tc)}
+                              className="rounded-lg border border-dashed border-border-strong/70 bg-canvas/60 px-2.5 py-2 min-h-[44px] flex flex-col items-start justify-center gap-0.5 text-left text-ink-subtle hover:text-accent-ink hover:border-accent-border transition-colors"
+                              aria-label={`${subj} ${formatTermLabel(tc)} 모바일 미반영 (클릭해 반영 전환)`}
+                            >
+                              <span className="font-kr text-[11px] font-medium text-ink-subtle">
+                                {formatTermLabel(tc)}
+                              </span>
+                              <span className="inline-flex items-center gap-1 text-xs font-kr font-semibold">
+                                <X className="w-3 h-3" />
+                                미반영
+                              </span>
+                            </button>
+                          );
+                        }
+
+                        return (
+                          <div
+                            key={tc}
+                            className="rounded-lg border border-border bg-canvas px-2 py-1.5 space-y-1"
+                          >
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="font-kr text-[11px] font-medium text-ink-secondary">
+                                {formatTermLabel(tc)}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => toggleSingleCell(subj, tc)}
+                                className="p-1 text-ink-subtle hover:text-danger-ink rounded"
+                                aria-label={`${subj} ${formatTermLabel(tc)} 모바일 미반영으로 표시`}
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            </div>
+                            <select
+                              aria-label={`${subj} ${formatTermLabel(tc)} 모바일 성적`}
+                              value={val}
+                              onChange={(e) =>
+                                updateCellGrade(subj, tc, e.target.value)
+                              }
+                              className={`w-full bg-surface border rounded px-2 py-1.5 text-base sm:text-xs font-mono-num focus:outline-none focus:border-accent ${
+                                val
+                                  ? "border-accent-border text-ink font-semibold"
+                                  : "border-border text-ink-subtle"
+                              }`}
+                            >
+                              <option value="">선택</option>
+                              {gradeOptions.map((opt) => (
+                                <option key={opt} value={opt}>
+                                  {opt}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Desktop & Tablet Matrix Table (>= md) */}
+            <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-left border-collapse font-kr text-xs min-w-[740px]">
                 <thead>
                   <tr className="border-b border-border bg-canvas text-ink-secondary">
@@ -801,8 +933,8 @@ export default function AcademicAchievementPanel({
             </div>
 
             {/* Add Reflected Subject Bar */}
-            <div className="px-3.5 py-2.5 bg-canvas border-t border-border flex items-center justify-between gap-3 flex-wrap">
-              <div className="flex items-center gap-2">
+            <div className="px-3.5 py-2.5 bg-canvas border-t border-border flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3">
+              <div className="flex items-center gap-2 w-full sm:w-auto">
                 <input
                   type="text"
                   value={newSubject}
@@ -815,13 +947,13 @@ export default function AcademicAchievementPanel({
                   }}
                   maxLength={24}
                   placeholder="과목 추가 (예: 물리학Ⅰ, 세계사)"
-                  className="pg-input px-2.5 py-1 text-xs w-48 sm:w-56"
+                  className="pg-input px-2.5 py-1.5 text-base sm:text-xs flex-1 sm:flex-initial sm:w-56 min-w-0"
                 />
                 <button
                   type="button"
                   onClick={handleAddSubject}
                   disabled={!newSubject.trim()}
-                  className="pg-btn px-2.5 py-1 text-xs font-kr text-accent-ink disabled:opacity-40"
+                  className="pg-btn px-3 py-1.5 min-h-[40px] sm:min-h-0 text-xs font-kr text-accent-ink disabled:opacity-40 shrink-0"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   반영 과목 추가
@@ -965,11 +1097,11 @@ export default function AcademicAchievementPanel({
                 </button>
               </div>
             ) : (
-              <div className="w-full h-60 sm:h-64">
+              <div className="w-full h-56 sm:h-64">
                 <ResponsiveContainer width="100%" height="100%">
                   <LineChart
                     data={chartData}
-                    margin={{ top: 10, right: 16, left: -10, bottom: 4 }}
+                    margin={{ top: 10, right: 10, left: -14, bottom: 4 }}
                   >
                     <CartesianGrid
                       stroke={palette.border}

@@ -27,6 +27,7 @@ import type {
   InterviewMode,
   InterviewQuestion,
   InterviewRunStats,
+  InterviewTone,
   PreviousTurnContext,
   SchoolBriefing,
   Turn,
@@ -83,6 +84,7 @@ import type { EntitlementSnapshot } from "@/lib/passgate/ai";
 type Props = {
   level: InterviewLevel;
   interviewerId: InterviewerId;
+  interviewTone?: InterviewTone;
   targetSchool?: string;
   schoolBriefing?: SchoolBriefing | null;
   academicRecords?: AcademicRecords | null;
@@ -94,6 +96,7 @@ type Props = {
   credits?: number | null;
   passExpiresAt?: number | null;
   hasActivePass?: boolean;
+  hasPremium?: boolean;
   dailyPassCount?: number | null;
   dailyPassLimit?: number | null;
   dailyPassRemaining?: number | null;
@@ -206,6 +209,7 @@ function formatMMSS(sec: number): string {
 export default function InterviewScreen({
   level,
   interviewerId,
+  interviewTone = "formal",
   targetSchool = "",
   schoolBriefing = null,
   academicRecords = null,
@@ -217,6 +221,7 @@ export default function InterviewScreen({
   credits = null,
   passExpiresAt = null,
   hasActivePass = false,
+  hasPremium = false,
   dailyPassCount = null,
   dailyPassLimit = null,
   dailyPassRemaining = null,
@@ -263,7 +268,14 @@ export default function InterviewScreen({
   const [idleRemaining, setIdleRemaining] = useState<number>(IDLE_TIMEOUT_SEC);
   const [isHesitating, setIsHesitating] = useState(false);
 
-  const initialSessionSec = mode.kind === "timed" ? mode.minutes * 60 : 0;
+  const effectiveTimedMinutes =
+    mode.kind === "timed"
+      ? hasPremium
+        ? Math.max(1, Math.min(60, mode.minutes))
+        : Math.min(5, Math.max(1, mode.minutes))
+      : 0;
+  const initialSessionSec =
+    mode.kind === "timed" ? effectiveTimedMinutes * 60 : 0;
   const [sessionRemaining, setSessionRemaining] = useState(initialSessionSec);
   const sessionRemainingRef = useRef(initialSessionSec);
 
@@ -305,6 +317,7 @@ export default function InterviewScreen({
   const resumeRef = useRef(resume);
   const levelRef = useRef(level);
   const interviewerIdRef = useRef<InterviewerId>(interviewerId);
+  const interviewToneRef = useRef<InterviewTone>(interviewTone);
   const targetSchoolRef = useRef(targetSchool);
   const schoolBriefingRef = useRef<SchoolBriefing | null>(schoolBriefing);
   const academicRecordsRef = useRef<AcademicRecords | null>(academicRecords);
@@ -444,6 +457,9 @@ export default function InterviewScreen({
         schoolBriefingRef.current,
         academicRecordsRef.current,
         interviewSessionIdRef.current,
+        modeRef.current.kind,
+        modeRef.current.kind === "timed" ? modeRef.current.minutes : undefined,
+        interviewToneRef.current,
       )
         .then(
           ({
@@ -1019,6 +1035,7 @@ export default function InterviewScreen({
           partialAnswer: textSnapshot,
           resume: resumeRef.current,
           interviewerId: interviewerIdRef.current,
+          interviewTone: interviewToneRef.current,
           targetSchool: targetSchoolRef.current,
           schoolBriefing: schoolBriefingRef.current,
           academicRecords: academicRecordsRef.current,
@@ -1328,6 +1345,7 @@ export default function InterviewScreen({
           difficulty: cur.difficulty,
           turnIndex: turnsRef.current.length,
           interviewerId: interviewerIdRef.current,
+          interviewTone: interviewToneRef.current,
           previousTurns: prevTurns,
           targetSchool: targetSchoolRef.current,
           schoolBriefing: schoolBriefingRef.current,
@@ -1671,16 +1689,16 @@ export default function InterviewScreen({
       />
 
       <header className="border-b border-border bg-header backdrop-blur sticky top-0 z-20">
-        <div className="max-w-5xl mx-auto px-6">
-          <div className="h-16 flex items-center justify-between gap-4">
-            <div className="flex items-center gap-3 min-w-0">
+        <div className="max-w-5xl mx-auto px-3.5 sm:px-6">
+          <div className="h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-4">
+            <div className="flex items-center gap-2 sm:gap-3 min-w-0">
               <button
                 type="button"
                 onClick={onExit}
-                className="inline-flex items-center gap-1.5 text-xs font-kr font-medium text-ink-muted hover:text-ink whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 text-xs font-kr font-medium text-ink-muted hover:text-ink whitespace-nowrap shrink-0 min-h-[38px] sm:min-h-0"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
-                나가기
+                <span className="hidden sm:inline">나가기</span>
               </button>
               <span className="text-border-strong">|</span>
               <span className="font-mono-num text-xs font-semibold text-ink whitespace-nowrap">
@@ -1702,30 +1720,34 @@ export default function InterviewScreen({
                   }`}
                 >
                   <Clock className="w-3.5 h-3.5" />
-                  전체 {formatMMSS(sessionRemaining)}
+                  <span className="hidden sm:inline">전체 </span>
+                  {formatMMSS(sessionRemaining)}
                 </span>
               )}
               {followUpCount > 0 && (
-                <span className="hidden sm:inline-flex items-center gap-1 text-xs font-kr text-ink-subtle">
+                <span className="hidden md:inline-flex items-center gap-1 text-xs font-kr text-ink-subtle">
                   <MessageCircleMore className="w-3.5 h-3.5" />
                   꼬리질문 {followUpCount}
                 </span>
               )}
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
               {schoolBriefing && (
                 <button
                   type="button"
                   onClick={() => setShowSchoolBriefing((v) => !v)}
-                  className={`pg-btn px-3 py-1.5 text-xs hidden sm:inline-flex ${
+                  className={`pg-btn px-2.5 sm:px-3 py-1.5 text-xs min-h-[38px] sm:min-h-0 whitespace-nowrap ${
                     showSchoolBriefing
                       ? "border-accent bg-accent-soft text-accent-ink"
                       : ""
                   }`}
                 >
                   <BookOpen className="w-3.5 h-3.5" />
-                  {schoolBriefing.schoolName} 브리핑
+                  <span className="hidden sm:inline">
+                    {schoolBriefing.schoolName}{" "}
+                  </span>
+                  <span>브리핑</span>
                 </button>
               )}
               {phase !== "loading" && phase !== "ready" && (
@@ -1734,7 +1756,7 @@ export default function InterviewScreen({
                   onClick={
                     paused ? handleResumeInterview : handlePauseInterview
                   }
-                  className={`pg-btn px-3 py-1.5 text-xs whitespace-nowrap ${
+                  className={`pg-btn px-2.5 sm:px-3 py-1.5 text-xs whitespace-nowrap min-h-[38px] sm:min-h-0 ${
                     paused
                       ? "border-accent bg-accent-soft text-accent-ink font-semibold"
                       : ""
@@ -1749,37 +1771,41 @@ export default function InterviewScreen({
                   ) : (
                     <>
                       <Pause className="w-3.5 h-3.5" />
-                      일시정지
+                      <span className="hidden sm:inline">일시정지</span>
                     </>
                   )}
                 </button>
               )}
-              <CreditStatusBadge
-                credits={credits}
-                passExpiresAt={passExpiresAt}
-                hasActivePass={hasActivePass}
-                dailyPassCount={dailyPassCount}
-                dailyPassLimit={dailyPassLimit}
-                dailyPassRemaining={dailyPassRemaining}
-                loading={creditsLoading}
-              />
-              <ThemeToggleButton compact />
-              <SettingsHeaderButton compact />
+              <div className="hidden md:flex items-center gap-2">
+                <CreditStatusBadge
+                  credits={credits}
+                  passExpiresAt={passExpiresAt}
+                  hasActivePass={hasActivePass}
+                  hasPremium={hasPremium}
+                  dailyPassCount={dailyPassCount}
+                  dailyPassLimit={dailyPassLimit}
+                  dailyPassRemaining={dailyPassRemaining}
+                  loading={creditsLoading}
+                />
+                <ThemeToggleButton compact />
+                <SettingsHeaderButton compact />
+              </div>
               {(mode.kind === "unlimited" ||
                 (mode.kind === "timed" && turns.length > 0)) && (
                 <button
                   type="button"
                   onClick={handleManualFinishEarly}
-                  className="pg-btn-primary px-3.5 py-1.5 text-xs whitespace-nowrap"
+                  className="pg-btn-primary px-2.5 sm:px-3.5 py-1.5 text-xs whitespace-nowrap min-h-[38px] sm:min-h-0"
                 >
                   <Check className="w-3.5 h-3.5" />
-                  면접 종료 · 리포트
+                  <span className="hidden sm:inline">면접 종료 · 리포트</span>
+                  <span className="sm:hidden">종료</span>
                 </button>
               )}
               <button
                 type="button"
                 onClick={toggleMute}
-                className="pg-btn p-2"
+                className="pg-btn p-2 min-w-[38px] min-h-[38px] sm:min-w-0 sm:min-h-0"
                 title={muted ? "음성 켜기" : "음성 끄기"}
                 aria-label={muted ? "음성 켜기" : "음성 끄기"}
               >
@@ -1792,7 +1818,7 @@ export default function InterviewScreen({
             </div>
           </div>
 
-          <div className="h-1 bg-border overflow-hidden -mx-6">
+          <div className="h-1 bg-border overflow-hidden -mx-3.5 sm:-mx-6">
             <div
               className="h-full bg-accent transition-all duration-500"
               style={{ width: `${progressPct}%` }}
@@ -1801,7 +1827,7 @@ export default function InterviewScreen({
         </div>
       </header>
 
-      <main className="flex-1 max-w-5xl w-full mx-auto px-6 py-6 sm:py-8 flex flex-col gap-5">
+      <main className="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 py-5 sm:py-8 flex flex-col gap-5">
         {showSchoolBriefing && schoolBriefing && (
           <div className="pg-card p-4 sm:p-5 space-y-3 animate-pg-fade-up">
             <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -2094,9 +2120,10 @@ export default function InterviewScreen({
                   </p>
                 )}
 
-                <div className="flex flex-col md:flex-row gap-2.5 items-stretch md:items-center">
+                <div className="flex flex-col md:flex-row gap-2.5 items-stretch md:items-end">
                   <div className="flex-1">
-                    <input
+                    <textarea
+                      rows={2}
                       value={transcript}
                       disabled={interruptLocked || paused}
                       onChange={(e) => {
@@ -2154,23 +2181,23 @@ export default function InterviewScreen({
                             ? "음성 인식 중이거나 여기에 직접 답변을 입력하세요 (Enter 제출)"
                             : "답변을 입력하세요 (맞춤법 자동 보정 · Enter 제출)"
                       }
-                      className="pg-input w-full px-4 py-2.5 font-kr text-sm disabled:opacity-50"
+                      className="pg-input w-full px-3.5 sm:px-4 py-2.5 font-kr text-base sm:text-sm min-h-[48px] resize-none disabled:opacity-50"
                     />
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <div className="flex flex-wrap items-center gap-2 shrink-0 w-full md:w-auto">
                     <button
                       type="button"
                       onClick={() => void handleSubmitAnswer()}
                       disabled={interruptLocked}
-                      className="pg-btn-primary px-4 py-2.5 text-xs"
+                      className="pg-btn-primary flex-1 sm:flex-initial px-4 py-2.5 text-xs min-h-[44px] sm:min-h-0"
                     >
                       답변 제출
                     </button>
                     <button
                       type="button"
                       onClick={handleSkip}
-                      className="pg-btn px-3.5 py-2.5 text-xs"
+                      className="pg-btn flex-1 sm:flex-initial px-3.5 py-2.5 text-xs min-h-[44px] sm:min-h-0"
                     >
                       <SkipForward className="w-3.5 h-3.5" />
                       건너뛰기
@@ -2184,7 +2211,7 @@ export default function InterviewScreen({
                           else startListening();
                         }}
                         disabled={interruptLocked}
-                        className="pg-btn px-3.5 py-2.5 text-xs"
+                        className="pg-btn flex-1 sm:flex-initial px-3.5 py-2.5 text-xs min-h-[44px] sm:min-h-0"
                       >
                         {listening ? (
                           <>

@@ -59,13 +59,19 @@ export function SettingsHeaderButton({
         type="button"
         onClick={() => setOpen(true)}
         className={`pg-btn whitespace-nowrap shrink-0 ${
-          compact ? "px-3 py-1.5 text-xs" : "px-3.5 py-2 text-xs"
+          compact
+            ? "p-2 sm:px-3 sm:py-1.5 text-xs min-w-[38px] min-h-[38px] sm:min-w-0 sm:min-h-0"
+            : "px-3.5 py-2 text-xs min-h-[38px] sm:min-h-0"
         }`}
         title="음성, 테마, 서버 연결 및 문의 설정"
         aria-label="설정"
       >
         <Settings className="w-3.5 h-3.5 text-ink-muted shrink-0" />
-        <span className="font-kr text-ink">설정</span>
+        <span
+          className={`font-kr text-ink ${compact ? "hidden sm:inline" : ""}`}
+        >
+          설정
+        </span>
       </button>
 
       {open &&

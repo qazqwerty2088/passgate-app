@@ -52,6 +52,7 @@ service cloud.firestore {
           'displayName',
           'credits',
           'passExpiresAt',
+          'hasPremium',
           'dailyPassCount',
           'dailyPassDate',
           'createdAt',
@@ -65,6 +66,7 @@ service cloud.firestore {
         && data.credits <= 10000
         && (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 80))
         && (!('passExpiresAt' in data) || (data.passExpiresAt is int && data.passExpiresAt >= 0))
+        && (!('hasPremium' in data) || data.hasPremium is bool)
         && (!('dailyPassCount' in data) || (data.dailyPassCount is int && data.dailyPassCount >= 0 && data.dailyPassCount <= 100))
         && (!('dailyPassDate' in data) || (data.dailyPassDate is string && data.dailyPassDate.size() <= 16))
         && data.createdAt is timestamp
@@ -110,11 +112,12 @@ service cloud.firestore {
         && data.email is string
         && data.email.size() >= 3
         && data.email.size() <= 254
-        && data.planType in ['credit_pack', 'seven_day_pass']
+        && data.planType in ['credit_pack', 'seven_day_pass', 'premium']
         && data.amount is int
         && (
           (data.planType == 'credit_pack' && data.amount == 825)
           || (data.planType == 'seven_day_pass' && data.amount == 2500)
+          || (data.planType == 'premium' && data.amount == 200)
         )
         && data.depositorName is string
         && data.depositorName.size() >= 1
@@ -135,13 +138,14 @@ service cloud.firestore {
         && incoming().uid == request.auth.uid
         && incoming().credits == 1
         && !('passExpiresAt' in incoming())
+        && !('hasPremium' in incoming())
         && !('dailyPassCount' in incoming())
         && !('dailyPassDate' in incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
-      // Tier 1: Owner cannot mutate credits, passExpiresAt, dailyPassCount, or dailyPassDate.
-      // Tier 2: Verified Admin may update credits or passExpiresAt upon payment approval.
+      // Tier 1: Owner cannot mutate credits, passExpiresAt, hasPremium, dailyPassCount, or dailyPassDate.
+      // Tier 2: Verified Admin may update credits, passExpiresAt, or hasPremium upon payment approval.
       allow update: if isValidId(userId)
         && isValidUserProfile(incoming(), userId)
         && incoming().uid == existing().uid
@@ -152,13 +156,14 @@ service cloud.firestore {
             isVerifiedOwner(userId)
             && incoming().credits == existing().credits
             && incoming().get('passExpiresAt', 0) == existing().get('passExpiresAt', 0)
+            && incoming().get('hasPremium', false) == existing().get('hasPremium', false)
             && incoming().get('dailyPassCount', 0) == existing().get('dailyPassCount', 0)
             && incoming().get('dailyPassDate', '') == existing().get('dailyPassDate', '')
             && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])
           )
           || (
             isAdmin()
-            && incoming().diff(existing()).affectedKeys().hasOnly(['credits', 'passExpiresAt', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['credits', 'passExpiresAt', 'hasPremium', 'updatedAt'])
           )
         );
 

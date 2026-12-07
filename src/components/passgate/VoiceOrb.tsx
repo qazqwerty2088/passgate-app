@@ -131,7 +131,7 @@ export default function VoiceOrb({
 
       {/* Core circular voice orb */}
       <div
-        className={`relative w-24 h-24 sm:w-28 sm:h-28 rounded-full border-2 flex items-center justify-center gap-1.5 px-3 transition-colors duration-200 ${ringClass}`}
+        className={`relative w-20 h-20 sm:w-28 sm:h-28 rounded-full border-2 flex items-center justify-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 transition-colors duration-200 ${ringClass}`}
         style={{
           transform: `scale(${outerScale.toFixed(3)})`,
         }}

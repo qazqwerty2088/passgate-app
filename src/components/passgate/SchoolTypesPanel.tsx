@@ -31,7 +31,7 @@ export default function SchoolTypesPanel({
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="w-full px-5 py-3.5 flex items-center justify-between gap-4 text-left hover:bg-surface-hover transition-colors"
+        className="w-full px-4 sm:px-5 py-3.5 flex items-center justify-between gap-3 sm:gap-4 text-left hover:bg-surface-hover transition-colors min-h-[52px]"
       >
         <div className="space-y-0.5 min-w-0">
           <p className="font-kr text-sm font-bold text-ink flex items-center gap-2">
@@ -43,7 +43,7 @@ export default function SchoolTypesPanel({
             4년제 · 과기원 · 교대/사관 · 전문대 차이 한눈에 보기
           </p>
         </div>
-        <span className="inline-flex items-center gap-1 font-kr text-xs font-medium text-accent-ink shrink-0">
+        <span className="inline-flex items-center gap-1 font-kr text-xs font-medium text-accent-ink shrink-0 whitespace-nowrap">
           {open ? "접기" : "종류별 설명 보기"}
           {open ? (
             <ChevronUp className="w-4 h-4" />
@@ -56,11 +56,11 @@ export default function SchoolTypesPanel({
       {open && (
         <div className="border-t border-border p-4 sm:p-5 space-y-4 bg-canvas/40">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="inline-flex items-center gap-1 p-1 bg-surface-muted rounded-lg self-start">
+            <div className="flex sm:inline-flex items-center gap-1 p-1 bg-surface-muted rounded-lg w-full sm:w-auto overflow-x-auto scrollbar-none">
               <button
                 type="button"
                 onClick={() => setActiveTab("high")}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-kr font-medium rounded-md transition-colors ${
+                className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3 py-2 sm:py-1.5 text-xs font-kr font-medium rounded-md transition-colors whitespace-nowrap min-h-[40px] sm:min-h-0 ${
                   activeTab === "high"
                     ? "bg-surface text-ink shadow-sm font-semibold"
                     : "text-ink-subtle hover:text-ink"
@@ -72,7 +72,7 @@ export default function SchoolTypesPanel({
               <button
                 type="button"
                 onClick={() => setActiveTab("univ")}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-kr font-medium rounded-md transition-colors ${
+                className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3 py-2 sm:py-1.5 text-xs font-kr font-medium rounded-md transition-colors whitespace-nowrap min-h-[40px] sm:min-h-0 ${
                   activeTab === "univ"
                     ? "bg-surface text-ink shadow-sm font-semibold"
                     : "text-ink-subtle hover:text-ink"

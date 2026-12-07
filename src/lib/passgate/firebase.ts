@@ -124,6 +124,7 @@ export type UserFirestoreProfile = {
   displayName?: string;
   credits: number;
   passExpiresAt: number;
+  hasPremium: boolean;
 };
 
 export type PaymentRequestStatus = "pending" | "approved" | "rejected";
@@ -160,7 +161,11 @@ function mapPaymentRequestDoc(
   data: Record<string, unknown>,
 ): PaymentRequestRecord {
   const planType: PaymentPlanType =
-    data["planType"] === "seven_day_pass" ? "seven_day_pass" : "credit_pack";
+    data["planType"] === "seven_day_pass"
+      ? "seven_day_pass"
+      : data["planType"] === "premium"
+        ? "premium"
+        : "credit_pack";
   const rawStatus = data["status"];
   const status: PaymentRequestStatus =
     rawStatus === "approved" || rawStatus === "rejected"
@@ -254,18 +259,24 @@ export async function ensureFirestoreUserDoc(
     snapData && typeof snapData["passExpiresAt"] === "number"
       ? snapData["passExpiresAt"]
       : 0;
+  const hasPremium = Boolean(snapData && snapData["hasPremium"] === true);
 
   return {
     uid,
     ...(safeDisplayName ? { displayName: safeDisplayName } : {}),
     credits,
     passExpiresAt,
+    hasPremium,
   };
 }
 
 export function subscribeUserProfileDoc(
   uid: string,
-  onEntitlements: (ent: { credits: number; passExpiresAt: number }) => void,
+  onEntitlements: (ent: {
+    credits: number;
+    passExpiresAt: number;
+    hasPremium: boolean;
+  }) => void,
 ): () => void {
   const userPath = `users/${uid}`;
   const userRef = doc(db, "users", uid);
@@ -277,7 +288,8 @@ export function subscribeUserProfileDoc(
       const credits = typeof data["credits"] === "number" ? data["credits"] : 1;
       const passExpiresAt =
         typeof data["passExpiresAt"] === "number" ? data["passExpiresAt"] : 0;
-      onEntitlements({ credits, passExpiresAt });
+      const hasPremium = data["hasPremium"] === true;
+      onEntitlements({ credits, passExpiresAt, hasPremium });
     },
     (error) => {
       handleFirestoreError(error, OperationType.GET, userPath);
@@ -405,6 +417,7 @@ export async function approvePaymentRequest(
 ): Promise<{
   creditsAfter: number;
   passExpiresAt: number;
+  hasPremium: boolean;
 }> {
   const cur = auth.currentUser;
   if (!cur || !cur.email || !cur.emailVerified || !isAdminEmail(cur.email)) {
@@ -436,6 +449,7 @@ export async function approvePaymentRequest(
     typeof userData["passExpiresAt"] === "number"
       ? Math.max(0, Math.floor(userData["passExpiresAt"]))
       : 0;
+  const existingHasPremium = userData["hasPremium"] === true;
 
   const creditsAfter =
     reqItem.planType === "credit_pack"
@@ -446,6 +460,7 @@ export async function approvePaymentRequest(
       ? Math.max(existingPassExpiresAt, now) +
         PAYMENT_CONFIG.sevenDayPass.days * 24 * 60 * 60 * 1000
       : existingPassExpiresAt;
+  const hasPremium = reqItem.planType === "premium" ? true : existingHasPremium;
 
   try {
     const batch = writeBatch(db);
@@ -453,6 +468,7 @@ export async function approvePaymentRequest(
     batch.update(userRef, {
       credits: creditsAfter,
       passExpiresAt,
+      hasPremium,
       updatedAt: sharedTs,
     });
     batch.update(reqRef, {
@@ -461,7 +477,7 @@ export async function approvePaymentRequest(
       approvedBy: cur.email,
     });
     await batch.commit();
-    return { creditsAfter, passExpiresAt };
+    return { creditsAfter, passExpiresAt, hasPremium };
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, reqPath);
   }

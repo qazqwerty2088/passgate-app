@@ -4,9 +4,11 @@ import {
   Building2,
   CalendarClock,
   Check,
+  CheckCircle,
   CheckCircle2,
   Clock,
   Copy,
+  Crown,
   Loader2,
   RefreshCw,
   ShieldCheck,
@@ -30,9 +32,11 @@ import {
 
 type Props = {
   open: boolean;
+  initialPlan?: PaymentPlanType;
   credits: number | null;
   passExpiresAt?: number | null;
   hasActivePass?: boolean;
+  hasPremium?: boolean;
   dailyPassRemaining?: number | null;
   dailyPassLimit?: number | null;
   isGoogleSignedIn: boolean;
@@ -60,9 +64,11 @@ function formatDateTimeKr(ms: number): string {
 
 export default function PaymentModal({
   open,
+  initialPlan = "credit_pack",
   credits,
   passExpiresAt = null,
   hasActivePass = false,
+  hasPremium = false,
   dailyPassRemaining = null,
   dailyPassLimit = null,
   isGoogleSignedIn,
@@ -73,7 +79,7 @@ export default function PaymentModal({
   onClose,
 }: Props) {
   const [selectedPlan, setSelectedPlan] =
-    useState<PaymentPlanType>("credit_pack");
+    useState<PaymentPlanType>(initialPlan);
   const [depositorName, setDepositorName] = useState("");
   const [copiedAccount, setCopiedAccount] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -143,6 +149,7 @@ export default function PaymentModal({
 
   useEffect(() => {
     if (!open) return;
+    setSelectedPlan(initialPlan);
     setError(null);
     setDoneMsg(null);
     setLiveStatusNotice(null);
@@ -177,6 +184,7 @@ export default function PaymentModal({
     };
   }, [
     open,
+    initialPlan,
     isGoogleSignedIn,
     firebaseUid,
     initialRequests,
@@ -262,7 +270,7 @@ export default function PaymentModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-overlay backdrop-blur-[2px] px-4 py-6 overflow-y-auto"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-overlay backdrop-blur-[2px] px-3 sm:px-4 py-4 sm:py-6 overflow-y-auto"
       onClick={(e) => {
         if (e.target === e.currentTarget && !submitting) onClose();
       }}
@@ -270,28 +278,36 @@ export default function PaymentModal({
       aria-modal="true"
       aria-label="이용권 결제 안내"
     >
-      <div className="pg-card w-full max-w-lg p-6 space-y-5 shadow-xl animate-pg-fade-up my-auto">
+      <div className="pg-card w-full max-w-2xl p-4 sm:p-6 space-y-4 sm:space-y-5 shadow-xl animate-pg-fade-up my-auto">
         <div className="flex items-start justify-between gap-3 border-b border-border pb-4">
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 min-w-0">
             <div className="w-9 h-9 rounded-lg bg-accent-soft border border-accent-border flex items-center justify-center shrink-0">
               <Ticket className="w-4 h-4 text-accent-ink" />
             </div>
-            <div>
+            <div className="min-w-0">
               <h2 className="font-display text-base font-bold text-ink">
                 {isGoogleSignedIn
-                  ? "면접 이용권 선택 · 충전 안내"
+                  ? "면접 이용권 · 프리미엄 선택 안내"
                   : "Google 로그인 및 무료 이용권 받기"}
               </h2>
-              <p className="font-kr text-xs text-ink-subtle mt-0.5">
-                {!isGoogleSignedIn
-                  ? "최초 가입 시 무료 면접 1회가 자동 지급됩니다."
-                  : activePass
-                    ? `7일 사용권 이용 중 · 오늘 ${remainingToday}/${limit}회 남음${
-                        passExpiresAt
-                          ? ` (${formatDateTimeKr(passExpiresAt)} 만료)`
-                          : ""
-                      }`
-                    : `현재 잔여 횟수: ${credits ?? 0}회`}
+              <p className="font-kr text-xs text-ink-subtle mt-0.5 flex flex-wrap items-center gap-1.5">
+                <span>
+                  {!isGoogleSignedIn
+                    ? "최초 가입 시 무료 면접 1회가 자동 지급됩니다."
+                    : activePass
+                      ? `7일 사용권 이용 중 · 오늘 ${remainingToday}/${limit}회 남음${
+                          passExpiresAt
+                            ? ` (${formatDateTimeKr(passExpiresAt)} 만료)`
+                            : ""
+                        }`
+                      : `현재 잔여 횟수: ${credits ?? 0}회`}
+                </span>
+                {isGoogleSignedIn && hasPremium && (
+                  <span className="inline-flex items-center gap-0.5 rounded bg-accent-soft border border-accent-border px-1.5 py-0.5 text-[10px] font-semibold text-accent-ink">
+                    <Crown className="w-3 h-3" />
+                    프리미엄 보유
+                  </span>
+                )}
               </p>
             </div>
           </div>
@@ -299,7 +315,7 @@ export default function PaymentModal({
             type="button"
             onClick={onClose}
             disabled={submitting}
-            className="pg-btn p-1.5 text-ink-subtle hover:text-ink"
+            className="pg-btn p-2 min-w-[38px] min-h-[38px] text-ink-subtle hover:text-ink"
             aria-label="결제 모달 닫기"
           >
             <X className="w-4 h-4" />
@@ -314,8 +330,9 @@ export default function PaymentModal({
               </p>
               <p>
                 Google 계정으로 로그인하면 즉시 <strong>무료 1회</strong>{" "}
-                이용권이 생성되며, 이후 3회 이용권(825원) 또는 7일
-                사용권(2,500원)으로 확장할 수 있습니다.
+                이용권이 생성되며, 이후 3회 이용권(825원), 7일
+                사용권(2,500원·무제한 모드 포함), 프리미엄 기능(200원)으로
+                확장할 수 있습니다.
               </p>
             </div>
 
@@ -330,7 +347,7 @@ export default function PaymentModal({
               type="button"
               disabled={submitting}
               onClick={() => void handleGoogleLogin()}
-              className="pg-btn-primary w-full py-3 text-sm font-kr"
+              className="pg-btn-primary w-full py-3 min-h-[44px] text-sm font-kr"
             >
               {submitting ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
@@ -354,17 +371,17 @@ export default function PaymentModal({
               </div>
             )}
 
-            {/* Two-plan selector */}
+            {/* Three-plan selector */}
             <div className="space-y-2">
               <p className="font-kr text-xs font-semibold text-ink-secondary">
                 상품 선택
               </p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                 <button
                   type="button"
                   disabled={submitting}
                   onClick={() => setSelectedPlan("credit_pack")}
-                  className={`rounded-xl border p-4 text-left transition-colors space-y-1.5 ${
+                  className={`rounded-xl border p-3.5 sm:p-4 text-left transition-colors space-y-1.5 min-h-[44px] ${
                     selectedPlan === "credit_pack"
                       ? "border-accent bg-accent-soft"
                       : "border-border bg-surface hover:border-border-strong"
@@ -392,7 +409,7 @@ export default function PaymentModal({
                   type="button"
                   disabled={submitting}
                   onClick={() => setSelectedPlan("seven_day_pass")}
-                  className={`rounded-xl border p-4 text-left transition-colors space-y-1.5 ${
+                  className={`rounded-xl border p-3.5 sm:p-4 text-left transition-colors space-y-1.5 min-h-[44px] ${
                     selectedPlan === "seven_day_pass"
                       ? "border-accent bg-accent-soft"
                       : "border-border bg-surface hover:border-border-strong"
@@ -411,8 +428,44 @@ export default function PaymentModal({
                     {PAYMENT_CONFIG.sevenDayPass.days}일 사용권
                   </p>
                   <p className="font-kr text-[11px] text-ink-muted leading-relaxed">
-                    {PAYMENT_CONFIG.sevenDayPass.days}일간 횟수 차감 없이 이용
-                    (하루 최대 {PAYMENT_CONFIG.sevenDayPass.dailyLimit}회)
+                    자유 심층(무제한) 모드 해금 · 하루 최대{" "}
+                    {PAYMENT_CONFIG.sevenDayPass.dailyLimit}회 이용
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => setSelectedPlan("premium")}
+                  className={`rounded-xl border p-3.5 sm:p-4 text-left transition-colors space-y-1.5 min-h-[44px] ${
+                    selectedPlan === "premium"
+                      ? "border-accent bg-accent-soft"
+                      : "border-border bg-surface hover:border-border-strong"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1 font-kr text-xs font-semibold text-accent-ink">
+                      <Crown className="w-3.5 h-3.5" />
+                      기능 업그레이드
+                    </span>
+                    <span className="font-mono-num text-sm font-bold text-ink">
+                      {PAYMENT_CONFIG.premium.price.toLocaleString()}원
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <p className="font-kr text-sm font-bold text-ink">
+                      프리미엄 기능
+                    </p>
+                    {hasPremium && (
+                      <span className="rounded bg-success-soft border border-success-border px-1.5 py-0.5 text-[10px] font-kr font-semibold text-success-ink">
+                        보유 중
+                      </span>
+                    )}
+                  </div>
+                  <p className="font-kr text-[11px] text-ink-muted leading-relaxed">
+                    압박·입학사정관 면접관, 시간 제한 면접 시간 선택(미가입 시
+                    최대 5분), AI 학교 재학습, 영역별 성장 분석, 재답변 즉시
+                    진단 영구 해금
                   </p>
                 </button>
               </div>
@@ -504,7 +557,7 @@ export default function PaymentModal({
                     value={depositorName}
                     onChange={(e) => setDepositorName(e.target.value)}
                     placeholder="실제 송금하신 입금자 성함을 입력하세요"
-                    className="pg-input w-full px-3.5 py-2.5 text-sm font-kr"
+                    className="pg-input w-full px-3.5 py-2.5 text-base sm:text-sm font-kr"
                   />
                 </div>
 
@@ -526,7 +579,7 @@ export default function PaymentModal({
                   type="button"
                   disabled={submitting || depositorName.trim().length === 0}
                   onClick={() => void handleSubmitDepositRequest()}
-                  className="pg-btn-primary w-full py-3 text-sm font-kr disabled:opacity-50"
+                  className="pg-btn-primary w-full py-3 min-h-[44px] text-sm font-kr disabled:opacity-50"
                 >
                   {submitting ? (
                     <>
@@ -551,28 +604,37 @@ export default function PaymentModal({
                     {statusCounts.pending > 0 && (
                       <Badge
                         variant="outline"
-                        className="gap-1 px-2 py-0.5 text-[11px] font-kr border-warning-border bg-warning-soft text-warning-ink"
+                        className="gap-1.5 px-2.5 py-0.5 text-[11px] font-kr font-semibold border-warning-border bg-warning-soft text-warning-ink"
                       >
-                        <Clock className="w-3 h-3" />
-                        대기 {statusCounts.pending}건
+                        <Clock
+                          className="w-3.5 h-3.5 shrink-0"
+                          aria-hidden="true"
+                        />
+                        <span>대기 {statusCounts.pending}건</span>
                       </Badge>
                     )}
                     {statusCounts.approved > 0 && (
                       <Badge
                         variant="outline"
-                        className="gap-1 px-2 py-0.5 text-[11px] font-kr border-success-border bg-success-soft text-success-ink"
+                        className="gap-1.5 px-2.5 py-0.5 text-[11px] font-kr font-semibold border-success-border bg-success-soft text-success-ink"
                       >
-                        <CheckCircle2 className="w-3 h-3 text-success" />
-                        완료 {statusCounts.approved}건
+                        <CheckCircle
+                          className="w-3.5 h-3.5 shrink-0 text-success"
+                          aria-hidden="true"
+                        />
+                        <span>완료 {statusCounts.approved}건</span>
                       </Badge>
                     )}
                     {statusCounts.rejected > 0 && (
                       <Badge
                         variant="outline"
-                        className="gap-1 px-2 py-0.5 text-[11px] font-kr border-danger-border bg-danger-soft text-danger-ink"
+                        className="gap-1.5 px-2.5 py-0.5 text-[11px] font-kr font-semibold border-danger-border bg-danger-soft text-danger-ink"
                       >
-                        <XCircle className="w-3 h-3" />
-                        반려 {statusCounts.rejected}건
+                        <XCircle
+                          className="w-3.5 h-3.5 shrink-0"
+                          aria-hidden="true"
+                        />
+                        <span>반려 {statusCounts.rejected}건</span>
                       </Badge>
                     )}
                   </div>
@@ -645,26 +707,35 @@ export default function PaymentModal({
                           {isApproved ? (
                             <Badge
                               variant="outline"
-                              className="shrink-0 gap-1 font-kr border-success-border bg-success-soft text-success-ink"
+                              className="shrink-0 gap-1.5 px-2.5 py-0.5 font-kr font-semibold border-success-border bg-success-soft text-success-ink"
                             >
-                              <CheckCircle2 className="w-3 h-3 text-success" />
-                              처리 완료
+                              <CheckCircle
+                                className="w-3.5 h-3.5 shrink-0 text-success"
+                                aria-hidden="true"
+                              />
+                              <span>처리 완료</span>
                             </Badge>
                           ) : isRejected ? (
                             <Badge
                               variant="outline"
-                              className="shrink-0 gap-1 font-kr border-danger-border bg-danger-soft text-danger-ink"
+                              className="shrink-0 gap-1.5 px-2.5 py-0.5 font-kr font-semibold border-danger-border bg-danger-soft text-danger-ink"
                             >
-                              <XCircle className="w-3 h-3" />
-                              반려됨
+                              <XCircle
+                                className="w-3.5 h-3.5 shrink-0"
+                                aria-hidden="true"
+                              />
+                              <span>반려됨</span>
                             </Badge>
                           ) : (
                             <Badge
                               variant="outline"
-                              className="shrink-0 gap-1 font-kr border-warning-border bg-warning-soft text-warning-ink"
+                              className="shrink-0 gap-1.5 px-2.5 py-0.5 font-kr font-semibold border-warning-border bg-warning-soft text-warning-ink"
                             >
-                              <Clock className="w-3 h-3" />
-                              승인 대기 중
+                              <Clock
+                                className="w-3.5 h-3.5 shrink-0"
+                                aria-hidden="true"
+                              />
+                              <span>승인 대기 중</span>
                             </Badge>
                           )}
                         </div>

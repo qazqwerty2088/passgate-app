@@ -1,5 +1,6 @@
 export type InterviewLevel = "high" | "univ";
 export type InterviewerId = "warm_mentor" | "strict_officer" | "pressure_prof";
+export type InterviewTone = "formal" | "conversational";
 
 export type LevelMeta = {
   id: InterviewLevel;

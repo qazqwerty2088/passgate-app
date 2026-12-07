@@ -25,7 +25,11 @@ export default function ThemeToggleButton({
     <button
       type="button"
       onClick={() => toggleTheme()}
-      className={`pg-btn shrink-0 ${compact ? "p-2" : "px-3 py-1.5 text-xs"}`}
+      className={`pg-btn shrink-0 ${
+        compact
+          ? "p-2 min-w-[38px] min-h-[38px] sm:min-w-0 sm:min-h-0"
+          : "px-3 py-1.5 text-xs min-h-[38px] sm:min-h-0"
+      }`}
       title={isDark ? "라이트 모드로 전환" : "다크 모드로 전환"}
       aria-label={isDark ? "라이트 모드로 전환" : "다크 모드로 전환"}
       aria-pressed={isDark}

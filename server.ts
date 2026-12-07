@@ -46,6 +46,7 @@ import type {
   AcademicGradeRow,
   AcademicRecords,
   InterviewLevel,
+  InterviewTone,
   InterviewerId,
   PreviousTurnContext,
   SchoolBriefing,
@@ -82,6 +83,10 @@ function parseLevel(val: unknown): InterviewLevel | null {
 function parseInterviewerId(val: unknown): InterviewerId {
   if (val === "strict_officer" || val === "pressure_prof") return val;
   return "warm_mentor";
+}
+
+function parseInterviewTone(val: unknown): InterviewTone {
+  return val === "conversational" ? "conversational" : "formal";
 }
 
 function parsePreviousTurns(val: unknown): PreviousTurnContext[] {
@@ -823,7 +828,9 @@ async function startServer() {
         typeof body["targetUid"] === "string" ? body["targetUid"].trim() : "";
       const rawPlanType = body["planType"];
       const planType: PaymentPlanType | null =
-        rawPlanType === "credit_pack" || rawPlanType === "seven_day_pass"
+        rawPlanType === "credit_pack" ||
+        rawPlanType === "seven_day_pass" ||
+        rawPlanType === "premium"
           ? rawPlanType
           : null;
       if (
@@ -847,11 +854,16 @@ async function startServer() {
         Number.isFinite(body["passExpiresAt"])
           ? Math.max(0, Math.floor(body["passExpiresAt"]))
           : undefined;
+      const hasPremium =
+        typeof body["hasPremium"] === "boolean"
+          ? body["hasPremium"]
+          : undefined;
       const synced = applyAdminApprovalSync({
         targetUid,
         planType,
         ...(creditsAfter !== undefined ? { creditsAfter } : {}),
         ...(passExpiresAt !== undefined ? { passExpiresAt } : {}),
+        ...(hasPremium !== undefined ? { hasPremium } : {}),
       });
       res.json(synced);
     } catch (err) {
@@ -989,6 +1001,7 @@ async function startServer() {
             .map((q) => q.slice(0, 300))
         : [];
       const interviewerId = parseInterviewerId(body["interviewerId"]);
+      const interviewTone = parseInterviewTone(body["interviewTone"]);
       const previousTurns = parsePreviousTurns(body["previousTurns"]);
       const targetSchool =
         typeof body["targetSchool"] === "string"
@@ -1000,6 +1013,17 @@ async function startServer() {
         typeof body["interviewSessionId"] === "string"
           ? body["interviewSessionId"].trim()
           : "";
+      const modeKind =
+        body["modeKind"] === "unlimited"
+          ? "unlimited"
+          : body["modeKind"] === "timed" || body["modeKind"] === "time"
+            ? "timed"
+            : "count";
+      const rawDurationMinutes =
+        typeof body["durationMinutes"] === "number" &&
+        Number.isFinite(body["durationMinutes"])
+          ? Math.max(1, Math.min(60, Math.round(body["durationMinutes"])))
+          : undefined;
 
       if (
         !level ||
@@ -1018,6 +1042,44 @@ async function startServer() {
         fbUser.uid,
       );
       ensureCreditAccount(fbUser.uid, fsEnt);
+      const currentSummary = getCreditSummary(fbUser.uid);
+
+      if (modeKind === "unlimited" && !currentSummary.hasActivePass) {
+        res.status(403).json({
+          error:
+            "자유 심층(무제한) 모드는 7일 사용권 이용 중에만 사용할 수 있습니다.",
+          code: "PASS_REQUIRED_FOR_UNLIMITED",
+          credits: currentSummary.credits,
+          passExpiresAt: currentSummary.passExpiresAt,
+          hasActivePass: currentSummary.hasActivePass,
+          hasPremium: currentSummary.hasPremium,
+          dailyPassCount: currentSummary.dailyPassCount,
+          dailyPassLimit: currentSummary.dailyPassLimit,
+          dailyPassRemaining: currentSummary.dailyPassRemaining,
+        });
+        return;
+      }
+
+      if (
+        modeKind === "timed" &&
+        !currentSummary.hasPremium &&
+        rawDurationMinutes !== undefined &&
+        rawDurationMinutes > 5
+      ) {
+        res.status(403).json({
+          error:
+            "시간 제한 면접에서 시간 선택 및 5분 초과는 프리미엄(200원) 기능입니다. 미가입 시 최대 5분까지 이용할 수 있습니다.",
+          code: "PREMIUM_REQUIRED_FOR_TIMED_CUSTOM",
+          credits: currentSummary.credits,
+          passExpiresAt: currentSummary.passExpiresAt,
+          hasActivePass: currentSummary.hasActivePass,
+          hasPremium: currentSummary.hasPremium,
+          dailyPassCount: currentSummary.dailyPassCount,
+          dailyPassLimit: currentSummary.dailyPassLimit,
+          dailyPassRemaining: currentSummary.dailyPassRemaining,
+        });
+        return;
+      }
 
       const hasActivePaidSession = isValidInterviewSession(
         fbUser.uid,
@@ -1033,6 +1095,7 @@ async function startServer() {
               credits: creditStatus.credits,
               passExpiresAt: creditStatus.passExpiresAt,
               hasActivePass: creditStatus.hasActivePass,
+              hasPremium: creditStatus.hasPremium,
               dailyPassCount: creditStatus.dailyPassCount,
               dailyPassLimit: creditStatus.dailyPassLimit,
               dailyPassRemaining: creditStatus.dailyPassRemaining,
@@ -1046,6 +1109,7 @@ async function startServer() {
             credits: creditStatus.credits,
             passExpiresAt: creditStatus.passExpiresAt,
             hasActivePass: creditStatus.hasActivePass,
+            hasPremium: creditStatus.hasPremium,
             dailyPassCount: creditStatus.dailyPassCount,
             dailyPassLimit: creditStatus.dailyPassLimit,
             dailyPassRemaining: creditStatus.dailyPassRemaining,
@@ -1054,16 +1118,24 @@ async function startServer() {
         }
       }
 
+      const effectiveInterviewerId: InterviewerId =
+        (interviewerId === "strict_officer" ||
+          interviewerId === "pressure_prof") &&
+        !currentSummary.hasPremium
+          ? "warm_mentor"
+          : interviewerId;
+
       const questions = await serverGenerateQuestions(
         level,
         resume.slice(0, 12000),
         count,
         excludeQuestions,
-        interviewerId,
+        effectiveInterviewerId,
         previousTurns,
         targetSchool,
         schoolBriefing,
         academicRecords,
+        interviewTone,
       );
 
       let interviewSessionId = hasActivePaidSession ? existingSessionId : null;
@@ -1071,6 +1143,7 @@ async function startServer() {
       let creditsRemaining = summaryBeforeConsume.credits;
       let passExpiresAt = summaryBeforeConsume.passExpiresAt;
       let hasActivePass = summaryBeforeConsume.hasActivePass;
+      let hasPremium = summaryBeforeConsume.hasPremium;
       let dailyPassCount = summaryBeforeConsume.dailyPassCount;
       let dailyPassLimit = summaryBeforeConsume.dailyPassLimit;
       let dailyPassRemaining = summaryBeforeConsume.dailyPassRemaining;
@@ -1085,6 +1158,7 @@ async function startServer() {
               credits: consumed.creditsRemaining,
               passExpiresAt: consumed.passExpiresAt,
               hasActivePass: consumed.hasActivePass,
+              hasPremium: consumed.hasPremium,
               dailyPassCount: consumed.dailyPassCount,
               dailyPassLimit: consumed.dailyPassLimit,
               dailyPassRemaining: consumed.dailyPassRemaining,
@@ -1098,6 +1172,7 @@ async function startServer() {
             credits: consumed.creditsRemaining,
             passExpiresAt: consumed.passExpiresAt,
             hasActivePass: consumed.hasActivePass,
+            hasPremium: consumed.hasPremium,
             dailyPassCount: consumed.dailyPassCount,
             dailyPassLimit: consumed.dailyPassLimit,
             dailyPassRemaining: consumed.dailyPassRemaining,
@@ -1107,6 +1182,7 @@ async function startServer() {
         creditsRemaining = consumed.creditsRemaining;
         passExpiresAt = consumed.passExpiresAt;
         hasActivePass = consumed.hasActivePass;
+        hasPremium = consumed.hasPremium;
         dailyPassCount = consumed.dailyPassCount;
         dailyPassLimit = consumed.dailyPassLimit;
         dailyPassRemaining = consumed.dailyPassRemaining;
@@ -1119,6 +1195,7 @@ async function startServer() {
         creditsRemaining,
         passExpiresAt,
         hasActivePass,
+        hasPremium,
         dailyPassCount,
         dailyPassLimit,
         dailyPassRemaining,
@@ -1148,6 +1225,7 @@ async function startServer() {
       const resume =
         typeof body["resume"] === "string" ? body["resume"].trim() : "";
       const interviewerId = parseInterviewerId(body["interviewerId"]);
+      const interviewTone = parseInterviewTone(body["interviewTone"]);
       const targetSchool =
         typeof body["targetSchool"] === "string"
           ? body["targetSchool"].trim().slice(0, 120)
@@ -1170,6 +1248,7 @@ async function startServer() {
         partialAnswer: partialAnswer.slice(0, 2000),
         resume: resume.slice(0, 8000),
         interviewerId,
+        interviewTone,
         targetSchool,
         schoolBriefing,
         academicRecords,
@@ -1198,6 +1277,7 @@ async function startServer() {
       const resume =
         typeof body["resume"] === "string" ? body["resume"].trim() : "";
       const interviewerId = parseInterviewerId(body["interviewerId"]);
+      const interviewTone = parseInterviewTone(body["interviewTone"]);
       const previousTurns = parsePreviousTurns(body["previousTurns"]);
       const targetSchool =
         typeof body["targetSchool"] === "string"
@@ -1221,6 +1301,7 @@ async function startServer() {
         answer: answer.slice(0, 4000),
         resume: resume.slice(0, 8000),
         interviewerId,
+        interviewTone,
         previousTurns,
         targetSchool,
         schoolBriefing,
@@ -1326,6 +1407,7 @@ async function startServer() {
       let creditsRemaining = summary.credits;
       let passExpiresAt = summary.passExpiresAt;
       let hasActivePass = summary.hasActivePass;
+      let hasPremium = summary.hasPremium;
       let dailyPassCount = summary.dailyPassCount;
       let dailyPassLimit = summary.dailyPassLimit;
       let dailyPassRemaining = summary.dailyPassRemaining;
@@ -1337,6 +1419,7 @@ async function startServer() {
         creditsRemaining = consumed.creditsRemaining;
         passExpiresAt = consumed.passExpiresAt;
         hasActivePass = consumed.hasActivePass;
+        hasPremium = consumed.hasPremium;
         dailyPassCount = consumed.dailyPassCount;
         dailyPassLimit = consumed.dailyPassLimit;
         dailyPassRemaining = consumed.dailyPassRemaining;
@@ -1347,6 +1430,7 @@ async function startServer() {
         creditsRemaining,
         passExpiresAt,
         hasActivePass,
+        hasPremium,
         dailyPassCount,
         dailyPassLimit,
         dailyPassRemaining,

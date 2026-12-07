@@ -38,9 +38,9 @@ export default function PastQuestionsPreview({
     <section
       id="prelogin-past-questions"
       aria-label="로그인 전 기출 질문 미리보기"
-      className="pg-card p-5 sm:p-6 space-y-4"
+      className="pg-card p-4 sm:p-6 space-y-4"
     >
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 border-b border-border pb-4">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2.5 sm:gap-3 border-b border-border pb-4">
         <div className="space-y-1">
           <div className="flex items-center gap-2">
             <BookOpen className="w-4 h-4 text-accent-ink shrink-0" />
@@ -70,12 +70,12 @@ export default function PastQuestionsPreview({
               onChange={(e) => setQuery(e.target.value)}
               placeholder="기출 키워드 검색 (예: 외고, 세특, 갈등, 실패, 전공)…"
               aria-label="기출 질문 검색"
-              className="pg-input w-full pl-9 pr-3 py-2 font-kr text-xs"
+              className="pg-input w-full pl-9 pr-3 py-2 font-kr text-base sm:text-xs min-h-[42px] sm:min-h-0"
             />
           </div>
 
           <div
-            className="inline-flex items-center gap-1 p-1 bg-surface-muted rounded-lg shrink-0 self-start sm:self-auto"
+            className="flex sm:inline-flex items-center gap-1 p-1 bg-surface-muted rounded-lg shrink-0 w-full sm:w-auto overflow-x-auto scrollbar-none"
             role="tablist"
             aria-label="기출 입시 단계 선택"
           >
@@ -92,7 +92,7 @@ export default function PastQuestionsPreview({
                 role="tab"
                 aria-selected={levelFilter === tab.id}
                 onClick={() => setLevelFilter(tab.id)}
-                className={`px-2.5 py-1 text-xs font-kr font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                className={`flex-1 sm:flex-initial px-2.5 py-1.5 sm:py-1 text-xs font-kr font-medium rounded-md transition-colors whitespace-nowrap shrink-0 min-h-[36px] sm:min-h-0 ${
                   levelFilter === tab.id
                     ? "bg-surface text-ink shadow-sm font-semibold"
                     : "text-ink-subtle hover:text-ink"
@@ -104,7 +104,7 @@ export default function PastQuestionsPreview({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none pb-1 sm:pb-0 sm:flex-wrap">
           {PAST_QUESTION_CATEGORIES.map((cat) => {
             const active = categoryFilter === cat.id;
             return (
@@ -112,7 +112,7 @@ export default function PastQuestionsPreview({
                 key={cat.id}
                 type="button"
                 onClick={() => setCategoryFilter(cat.id)}
-                className={`px-2.5 py-1 text-[11px] font-kr rounded-md border transition-colors whitespace-nowrap shrink-0 ${
+                className={`px-3 sm:px-2.5 py-1.5 sm:py-1 text-xs sm:text-[11px] font-kr rounded-md border transition-colors whitespace-nowrap shrink-0 min-h-[36px] sm:min-h-0 ${
                   active
                     ? "border-accent bg-accent-soft text-accent-ink font-semibold"
                     : "border-border bg-surface text-ink-muted hover:text-ink"
@@ -144,16 +144,23 @@ export default function PastQuestionsPreview({
           </button>
         </div>
       ) : (
-        <div className="divide-y divide-border rounded-xl border border-border bg-surface overflow-hidden max-h-[430px] overflow-y-auto scrollbar-thin">
+        <div className="max-h-[420px] sm:max-h-[460px] overflow-y-auto scrollbar-thin space-y-2.5 px-1.5 sm:px-2.5 py-2 -mx-1.5 sm:-mx-2.5">
           {filtered.map((item) => {
             const isOpen = expandedId === item.id;
             return (
-              <div key={item.id} className="transition-colors">
+              <div
+                key={item.id}
+                className={`rounded-xl border bg-surface transition-all duration-200 ease-out hover:scale-[1.01] sm:hover:scale-[1.02] motion-reduce:hover:scale-100 hover:shadow-md hover:border-border-strong ${
+                  isOpen
+                    ? "border-accent-border shadow-sm"
+                    : "border-border shadow-2xs"
+                }`}
+              >
                 <button
                   type="button"
                   aria-expanded={isOpen}
                   onClick={() => setExpandedId(isOpen ? null : item.id)}
-                  className="w-full text-left px-4 py-3.5 hover:bg-surface-hover transition-colors flex items-start justify-between gap-3"
+                  className="w-full text-left px-3.5 sm:px-4 py-3.5 rounded-xl hover:bg-surface-hover/60 transition-colors flex items-start justify-between gap-3 min-h-[52px]"
                 >
                   <div className="space-y-1.5 min-w-0">
                     {/* Clean unboxed typographic metadata */}
@@ -181,7 +188,7 @@ export default function PastQuestionsPreview({
                 </button>
 
                 {isOpen && (
-                  <div className="px-4 pb-4 pt-2 border-t border-border/60 bg-surface-muted/45 space-y-2.5 text-xs font-kr">
+                  <div className="px-4 pb-4 pt-2.5 border-t border-border/60 bg-surface-muted/45 rounded-b-xl space-y-2.5 text-xs font-kr">
                     <div className="rounded-lg border border-accent-border bg-accent-soft/70 px-3 py-2 space-y-0.5">
                       <p className="text-[11px] font-semibold text-accent-ink">
                         실제 이어지는 예상 꼬리질문

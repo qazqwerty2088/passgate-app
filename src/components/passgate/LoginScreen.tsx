@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { type CSSProperties, useRef, useState } from "react";
 import {
   Loader2,
   AlertTriangle,
@@ -126,11 +126,11 @@ export default function LoginScreen({ onAuth, onGuest }: Props) {
   return (
     <div className="min-h-screen flex flex-col bg-canvas">
       <header className="border-b border-border bg-header backdrop-blur sticky top-0 z-10">
-        <div className="max-w-6xl mx-auto px-6 h-16 flex items-center justify-between gap-8">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-4 sm:gap-8">
           <PassgateLogo />
           <nav
             aria-label="로그인 전 안내"
-            className="hidden md:flex items-center gap-6 text-sm font-kr font-medium text-ink-muted"
+            className="hidden md:flex items-center gap-5 lg:gap-6 text-sm font-kr font-medium text-ink-muted"
           >
             <a
               href="#prelogin-past-questions"
@@ -151,17 +151,20 @@ export default function LoginScreen({ onAuth, onGuest }: Props) {
               면접 방식
             </a>
           </nav>
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
             <ThemeToggleButton compact />
             <SettingsHeaderButton compact />
           </div>
         </div>
       </header>
 
-      <main className="flex-1 max-w-6xl w-full mx-auto px-6 py-10 sm:py-12 space-y-14">
-        <section className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-start">
+      <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-12 pb-20 sm:pb-12 space-y-10 sm:space-y-14">
+        <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8 lg:gap-10 items-start">
           {/* Left Column: Auth Card */}
-          <div ref={loginCardRef} className="lg:col-span-5 space-y-5">
+          <div
+            ref={loginCardRef}
+            className="lg:col-span-5 space-y-4 sm:space-y-5 max-w-xl mx-auto lg:max-w-none w-full"
+          >
             <div className="space-y-2">
               <p className="font-kr text-xs font-semibold text-accent-ink">
                 고입 · 대입 실전 모의면접
@@ -175,14 +178,14 @@ export default function LoginScreen({ onAuth, onGuest }: Props) {
               <button
                 type="button"
                 onClick={jumpToPastQuestions}
-                className="lg:hidden inline-flex items-center gap-1 font-kr text-xs font-semibold text-accent-ink hover:underline pt-0.5"
+                className="lg:hidden inline-flex items-center gap-1.5 font-kr text-xs font-semibold text-accent-ink hover:underline py-1 min-h-[36px]"
               >
                 로그인 없이 기출 질문 먼저 보기
                 <ArrowDown className="w-3.5 h-3.5" />
               </button>
             </div>
 
-            <div className="pg-card p-6 space-y-5">
+            <div className="pg-card p-4 sm:p-6 space-y-4 sm:space-y-5">
               {/* Primary Google Auth with Free 1 Credit */}
               <div className="space-y-2.5">
                 <button
@@ -220,7 +223,7 @@ export default function LoginScreen({ onAuth, onGuest }: Props) {
                     setMode("signin");
                     setError(null);
                   }}
-                  className={`py-2 text-xs font-kr font-semibold rounded-md transition-colors whitespace-nowrap ${
+                  className={`py-2.5 sm:py-2 text-xs font-kr font-semibold rounded-md transition-colors whitespace-nowrap min-h-[40px] sm:min-h-0 ${
                     mode === "signin"
                       ? "bg-surface-elevated text-ink shadow-sm"
                       : "text-ink-subtle hover:text-ink"
@@ -234,7 +237,7 @@ export default function LoginScreen({ onAuth, onGuest }: Props) {
                     setMode("signup");
                     setError(null);
                   }}
-                  className={`py-2 text-xs font-kr font-semibold rounded-md transition-colors whitespace-nowrap ${
+                  className={`py-2.5 sm:py-2 text-xs font-kr font-semibold rounded-md transition-colors whitespace-nowrap min-h-[40px] sm:min-h-0 ${
                     mode === "signup"
                       ? "bg-surface-elevated text-ink shadow-sm"
                       : "text-ink-subtle hover:text-ink"
@@ -403,8 +406,11 @@ export default function LoginScreen({ onAuth, onGuest }: Props) {
               선명해집니다.
             </p>
           </div>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            <div className="rounded-xl border border-border bg-surface p-5 space-y-1.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6">
+            <div
+              style={{ "--pg-stagger": 0 } as CSSProperties}
+              className="pg-scroll-item rounded-xl border border-border bg-surface p-4 sm:p-5 space-y-1.5"
+            >
               <span className="font-mono-num text-xs font-semibold text-accent-ink">
                 01
               </span>
@@ -416,7 +422,10 @@ export default function LoginScreen({ onAuth, onGuest }: Props) {
                 꺼낸 뒤 근거를 붙입니다.
               </p>
             </div>
-            <div className="rounded-xl border border-border bg-surface p-5 space-y-1.5">
+            <div
+              style={{ "--pg-stagger": 1 } as CSSProperties}
+              className="pg-scroll-item rounded-xl border border-border bg-surface p-5 space-y-1.5"
+            >
               <span className="font-mono-num text-xs font-semibold text-accent-ink">
                 02
               </span>
@@ -428,7 +437,10 @@ export default function LoginScreen({ onAuth, onGuest }: Props) {
                 과정을 구체적으로 설명합니다.
               </p>
             </div>
-            <div className="rounded-xl border border-border bg-surface p-5 space-y-1.5">
+            <div
+              style={{ "--pg-stagger": 2 } as CSSProperties}
+              className="pg-scroll-item rounded-xl border border-border bg-surface p-5 space-y-1.5"
+            >
               <span className="font-mono-num text-xs font-semibold text-accent-ink">
                 03
               </span>
@@ -459,7 +471,10 @@ export default function LoginScreen({ onAuth, onGuest }: Props) {
             </p>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            <div className="rounded-xl border border-border bg-surface p-5 space-y-2">
+            <div
+              style={{ "--pg-stagger": 0 } as CSSProperties}
+              className="pg-scroll-item rounded-xl border border-border bg-surface p-5 space-y-2"
+            >
               <p className="font-kr text-sm font-bold text-ink">
                 고등학교 입학 (특목고 · 자사고 · 일반고)
               </p>
@@ -468,7 +483,10 @@ export default function LoginScreen({ onAuth, onGuest }: Props) {
                 지원 학교 교육과정에 대한 진정성을 집중적으로 묻습니다.
               </p>
             </div>
-            <div className="rounded-xl border border-border bg-surface p-5 space-y-2">
+            <div
+              style={{ "--pg-stagger": 1 } as CSSProperties}
+              className="pg-scroll-item rounded-xl border border-border bg-surface p-5 space-y-2"
+            >
               <p className="font-kr text-sm font-bold text-ink">
                 대학교 입학 (학생부종합 · 전공 구술)
               </p>
@@ -486,12 +504,19 @@ export default function LoginScreen({ onAuth, onGuest }: Props) {
           data-reveal={getRevealState("flow")}
           className="pg-scroll-section pt-10 border-t border-border space-y-5 scroll-mt-20 pb-8"
         >
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <h2 className="font-display text-lg font-bold text-ink">
-                로그인 후 바로 실전 면접처럼 연습하세요
-              </h2>
-              <p className="font-kr text-xs text-ink-subtle mt-1">
+          <div className="pg-scroll-item flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-xl border border-border bg-surface p-5">
+            <div className="space-y-1.5">
+              <div className="flex items-center gap-2">
+                <span className="flex items-end gap-0.5 h-3">
+                  <span className="w-1 h-3 rounded-sm bg-accent animate-pg-wave-1" />
+                  <span className="w-1 h-3 rounded-sm bg-accent animate-pg-wave-2" />
+                  <span className="w-1 h-3 rounded-sm bg-accent animate-pg-wave-3" />
+                </span>
+                <h2 className="font-display text-base sm:text-lg font-bold text-ink">
+                  로그인 후 바로 실전 면접처럼 연습하세요
+                </h2>
+              </div>
+              <p className="font-kr text-xs text-ink-subtle">
                 음성 파형 반응, 5초 멈춤 감지, 자소서 즉시 파기까지 실제 환경과
                 동일한 흐름으로 진행됩니다.
               </p>

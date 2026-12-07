@@ -15,6 +15,7 @@ export type VerifiedFirebaseUser = {
 export type FirestoreUserEntitlements = {
   credits: number | null;
   passExpiresAt: number | null;
+  hasPremium: boolean | null;
 };
 
 type FirebaseAppletConfig = {
@@ -114,7 +115,7 @@ export async function readUserFirestoreEntitlements(
   const projectId = firebaseConfig.projectId;
   const databaseId = firebaseConfig.firestoreDatabaseId || "(default)";
   if (!projectId || !uid || !idToken) {
-    return { credits: null, passExpiresAt: null };
+    return { credits: null, passExpiresAt: null, hasPremium: null };
   }
 
   const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
@@ -131,19 +132,23 @@ export async function readUserFirestoreEntitlements(
       },
       signal: ctrl.signal,
     });
-    if (!res.ok) return { credits: null, passExpiresAt: null };
+    if (!res.ok)
+      return { credits: null, passExpiresAt: null, hasPremium: null };
     const docData = (await res.json()) as {
       fields?: {
         credits?: { integerValue?: string; doubleValue?: number };
         passExpiresAt?: { integerValue?: string; doubleValue?: number };
+        hasPremium?: { booleanValue?: boolean };
       };
     };
+    const rawPremium = docData.fields?.hasPremium?.booleanValue;
     return {
       credits: parseFirestoreIntField(docData.fields?.credits),
       passExpiresAt: parseFirestoreIntField(docData.fields?.passExpiresAt),
+      hasPremium: typeof rawPremium === "boolean" ? rawPremium : null,
     };
   } catch {
-    return { credits: null, passExpiresAt: null };
+    return { credits: null, passExpiresAt: null, hasPremium: null };
   } finally {
     clearTimeout(timer);
   }

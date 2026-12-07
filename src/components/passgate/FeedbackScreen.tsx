@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import {
   AlertTriangle,
   RotateCcw,
   Home,
   History,
   LineChart as LineChartIcon,
+  Lock,
   Volume2,
   VolumeX,
   CheckCircle2,
@@ -12,7 +13,10 @@ import {
   Target,
   PenLine,
   MapPin,
+  FileDown,
+  Loader2,
 } from "lucide-react";
+import type { PaymentPlanType } from "@/config/paymentConfig";
 import type {
   FeedbackSummary,
   FeedbackItem,
@@ -23,6 +27,7 @@ import { isSfxMuted, playClearFanfare, setSfxMuted } from "@/lib/passgate/sfx";
 import { analyzeText, scoreAnswer } from "@/lib/passgate/analyzer";
 import { analyzeTextQuality } from "@/lib/passgate/textQuality";
 import { autoCorrectKoreanInput } from "@/lib/passgate/koreanSpell";
+import { exportInterviewSummaryPdf } from "@/lib/passgate/exportPdf";
 import {
   detectLocalSchoolClaimIssue,
   isAccurateSchoolExplanation,
@@ -41,11 +46,12 @@ type Props = {
   credits?: number | null;
   passExpiresAt?: number | null;
   hasActivePass?: boolean;
+  hasPremium?: boolean;
   dailyPassCount?: number | null;
   dailyPassLimit?: number | null;
   dailyPassRemaining?: number | null;
   creditsLoading?: boolean;
-  onOpenPaymentModal?: () => void;
+  onOpenPaymentModal?: ((plan?: PaymentPlanType) => void) | undefined;
   targetSchool?: string;
   schoolBriefing?: SchoolBriefing | null;
   runStats?: InterviewRunStats | null;
@@ -90,12 +96,58 @@ function getAssessmentBand(score: number): {
   };
 }
 
+const HIGH_SCORE_CONFETTI_THRESHOLD = 80;
+const CONFETTI_COLORS = [
+  "#1d4ed8",
+  "#3b82f6",
+  "#059669",
+  "#10b981",
+  "#d97706",
+  "#f59e0b",
+  "#e11d48",
+] as const;
+
+const CONFETTI_PIECES = Array.from({ length: 36 }, (_, idx) => {
+  const leftPct = ((idx * 17 + 7) % 94) + 3;
+  const delayMs = (idx % 9) * 95;
+  const durationMs = 2200 + (idx % 6) * 220;
+  const driftPx = ((idx % 7) - 3) * 28;
+  const spinDeg = (idx % 2 === 0 ? 1 : -1) * (360 + (idx % 5) * 120);
+  const widthPx = idx % 3 === 0 ? 10 : 7;
+  const heightPx = idx % 4 === 0 ? 7 : 12;
+  const isRound = idx % 5 === 0;
+  const color = CONFETTI_COLORS[idx % CONFETTI_COLORS.length]!;
+  return {
+    id: idx,
+    leftPct,
+    delayMs,
+    durationMs,
+    driftPx,
+    spinDeg,
+    widthPx,
+    heightPx,
+    isRound,
+    color,
+  };
+});
+
+function prefersReducedMotion(): boolean {
+  if (
+    typeof window === "undefined" ||
+    typeof window.matchMedia !== "function"
+  ) {
+    return false;
+  }
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
 export default function FeedbackScreen({
   feedback,
   source,
   credits = null,
   passExpiresAt = null,
   hasActivePass = false,
+  hasPremium = false,
   dailyPassCount = null,
   dailyPassLimit = null,
   dailyPassRemaining = null,
@@ -119,6 +171,10 @@ export default function FeedbackScreen({
     items,
   } = feedback;
   const [muted, setMuted] = useState(() => isSfxMuted());
+  const isHighScore = overall >= HIGH_SCORE_CONFETTI_THRESHOLD;
+  const [showConfetti, setShowConfetti] = useState(
+    () => isHighScore && !prefersReducedMotion(),
+  );
   const band = getAssessmentBand(overall);
 
   const resolvedPraise =
@@ -134,6 +190,24 @@ export default function FeedbackScreen({
     playClearFanfare();
   }, []);
 
+  useEffect(() => {
+    if (!isHighScore || prefersReducedMotion()) {
+      setShowConfetti(false);
+      return;
+    }
+    setShowConfetti(true);
+    const timer = window.setTimeout(() => {
+      setShowConfetti(false);
+    }, 3600);
+    return () => window.clearTimeout(timer);
+  }, [isHighScore]);
+
+  const [generatingPdf, setGeneratingPdf] = useState(false);
+  const [pdfNotice, setPdfNotice] = useState<{
+    kind: "success" | "error";
+    text: string;
+  } | null>(null);
+
   const toggleMute = () => {
     setMuted((prev) => {
       const next = !prev;
@@ -142,39 +216,95 @@ export default function FeedbackScreen({
     });
   };
 
+  const handleDownloadSummary = async () => {
+    if (generatingPdf) return;
+    setGeneratingPdf(true);
+    setPdfNotice(null);
+    try {
+      const result = await exportInterviewSummaryPdf({
+        feedback,
+        source,
+        targetSchool,
+        schoolBriefing,
+        runStats: runStats ?? null,
+      });
+      setPdfNotice({
+        kind: "success",
+        text: `${result.filename} 파일이 저장되었습니다.`,
+      });
+    } catch {
+      setPdfNotice({
+        kind: "error",
+        text: "PDF 리포트 생성 중 오류가 발생했습니다. 다시 시도해 주세요.",
+      });
+    } finally {
+      setGeneratingPdf(false);
+    }
+  };
+
   const answeredCount = items.filter((i) => !i.skipped).length;
   const bestScore = items.reduce((max, i) => Math.max(max, i.scores.total), 0);
   const elapsedSec = runStats?.elapsedSec ?? 0;
 
   return (
     <div className="min-h-screen flex flex-col bg-canvas">
+      {showConfetti && (
+        <div
+          data-testid="feedback-confetti"
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-0 z-50 overflow-hidden"
+        >
+          {CONFETTI_PIECES.map((piece) => (
+            <span
+              key={piece.id}
+              className="pg-confetti-piece"
+              style={
+                {
+                  left: `${piece.leftPct}%`,
+                  width: `${piece.widthPx}px`,
+                  height: `${piece.heightPx}px`,
+                  backgroundColor: piece.color,
+                  borderRadius: piece.isRound ? "9999px" : "2px",
+                  "--pg-confetti-delay": `${piece.delayMs}ms`,
+                  "--pg-confetti-duration": `${piece.durationMs}ms`,
+                  "--pg-confetti-drift": `${piece.driftPx}px`,
+                  "--pg-confetti-spin": `${piece.spinDeg}deg`,
+                } as CSSProperties
+              }
+            />
+          ))}
+        </div>
+      )}
       <header className="border-b border-border bg-header backdrop-blur sticky top-0 z-20">
-        <div className="max-w-5xl mx-auto px-6 h-16 flex items-center justify-between gap-6">
-          <div className="flex items-center gap-3 min-w-0">
+        <div className="max-w-5xl mx-auto px-3.5 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-6">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
             <PassgateLogo size={24} />
-            <span className="text-border-strong">|</span>
-            <span className="font-kr text-sm font-semibold text-ink-secondary truncate">
+            <span className="hidden sm:inline text-border-strong">|</span>
+            <span className="hidden sm:inline font-kr text-sm font-semibold text-ink-secondary truncate">
               면접 평가 리포트
             </span>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <CreditStatusBadge
               credits={credits}
               passExpiresAt={passExpiresAt}
               hasActivePass={hasActivePass}
+              hasPremium={hasPremium}
               dailyPassCount={dailyPassCount}
               dailyPassLimit={dailyPassLimit}
               dailyPassRemaining={dailyPassRemaining}
               loading={creditsLoading}
-              onClick={onOpenPaymentModal}
+              onClick={() => onOpenPaymentModal?.()}
             />
-            <ThemeToggleButton compact />
-            <SettingsHeaderButton compact />
+            <div className="hidden md:flex items-center gap-2">
+              <ThemeToggleButton compact />
+              <SettingsHeaderButton compact />
+            </div>
             <button
               type="button"
               onClick={toggleMute}
-              className="pg-btn p-2"
+              className="pg-btn p-2 min-w-[38px] min-h-[38px] sm:min-w-0 sm:min-h-0"
               title={muted ? "음성 켜기" : "음성 끄기"}
               aria-label={muted ? "음성 켜기" : "음성 끄기"}
             >
@@ -187,18 +317,18 @@ export default function FeedbackScreen({
             <button
               type="button"
               onClick={onHome}
-              className="pg-btn px-3.5 py-1.5 text-xs"
+              className="pg-btn px-2.5 sm:px-3.5 py-1.5 text-xs min-h-[38px] sm:min-h-0"
             >
               <Home className="w-3.5 h-3.5" />
-              대시보드
+              <span className="hidden sm:inline">대시보드</span>
             </button>
           </div>
         </div>
       </header>
 
-      <main className="flex-1 max-w-5xl w-full mx-auto px-6 py-8 sm:py-10 space-y-8">
+      <main className="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-10 space-y-6 sm:space-y-8">
         {/* Executive Assessment Card */}
-        <section className="pg-card p-6 sm:p-8 space-y-6 animate-pg-fade-up">
+        <section className="pg-card p-4 sm:p-8 space-y-6 animate-pg-fade-up">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 pb-6 border-b border-border">
             <div className="space-y-2">
               <div className="flex items-center gap-2 text-xs font-kr text-ink-subtle flex-wrap">
@@ -297,6 +427,47 @@ export default function FeedbackScreen({
               사용하면 서버 AI 심층 분석 리포트를 받을 수 있습니다.
             </p>
           )}
+
+          <div className="pt-4 border-t border-border flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <p className="font-kr text-xs font-semibold text-ink">
+                면접 결과 PDF 리포트
+              </p>
+              <p className="font-kr text-xs text-ink-subtle">
+                {pdfNotice ? (
+                  <span
+                    className={
+                      pdfNotice.kind === "error"
+                        ? "text-danger-ink"
+                        : "text-success"
+                    }
+                  >
+                    {pdfNotice.text}
+                  </span>
+                ) : (
+                  "종합 점수와 문항별 상세 피드백·모범 답안을 PDF로 내려받으세요."
+                )}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleDownloadSummary()}
+              disabled={generatingPdf}
+              className="pg-btn-primary w-full sm:w-auto px-4 py-2.5 text-xs sm:text-sm min-h-[42px] sm:min-h-0 shrink-0"
+            >
+              {generatingPdf ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>PDF 생성 중…</span>
+                </>
+              ) : (
+                <>
+                  <FileDown className="w-4 h-4" />
+                  <span>Download Summary (PDF)</span>
+                </>
+              )}
+            </button>
+          </div>
         </section>
 
         {/* Strengths & Improvements 2-Column Summary */}
@@ -370,17 +541,19 @@ export default function FeedbackScreen({
                 item={it}
                 targetSchool={targetSchool}
                 schoolBriefing={schoolBriefing}
+                hasPremium={hasPremium}
+                onRequirePremium={() => onOpenPaymentModal?.("premium")}
               />
             ))}
           </div>
         </section>
 
         {/* Action Footer */}
-        <div className="flex flex-wrap gap-3 pb-12 pt-2">
+        <div className="flex flex-col sm:flex-row flex-wrap gap-2.5 sm:gap-3 pb-12 pt-2">
           <button
             type="button"
             onClick={onRestart}
-            className="pg-btn-primary px-6 py-3 text-sm"
+            className="pg-btn-primary w-full sm:w-auto px-6 py-3 text-sm min-h-[44px] sm:min-h-0"
           >
             <RotateCcw className="w-4 h-4" />
             동일 조건으로 다시 연습하기
@@ -389,7 +562,7 @@ export default function FeedbackScreen({
             <button
               type="button"
               onClick={onViewGrowth}
-              className="pg-btn px-5 py-3 text-sm"
+              className="pg-btn w-full sm:w-auto px-5 py-3 text-sm min-h-[44px] sm:min-h-0"
             >
               <LineChartIcon className="w-4 h-4 text-accent-ink" />내 성장
               그래프 보기
@@ -399,7 +572,7 @@ export default function FeedbackScreen({
             <button
               type="button"
               onClick={onViewHistory}
-              className="pg-btn px-5 py-3 text-sm"
+              className="pg-btn w-full sm:w-auto px-5 py-3 text-sm min-h-[44px] sm:min-h-0"
             >
               <History className="w-4 h-4 text-ink-muted" />
               이전 면접 기록
@@ -408,7 +581,7 @@ export default function FeedbackScreen({
           <button
             type="button"
             onClick={onHome}
-            className="pg-btn px-6 py-3 text-sm"
+            className="pg-btn w-full sm:w-auto px-6 py-3 text-sm min-h-[44px] sm:min-h-0"
           >
             <Home className="w-4 h-4" />
             대시보드로 돌아가기
@@ -424,11 +597,15 @@ function ItemCard({
   item,
   targetSchool = "",
   schoolBriefing = null,
+  hasPremium = false,
+  onRequirePremium,
 }: {
   n: number;
   item: FeedbackItem;
   targetSchool?: string;
   schoolBriefing?: SchoolBriefing | null;
+  hasPremium?: boolean;
+  onRequirePremium?: (() => void) | undefined;
 }) {
   const [practiceOpen, setPracticeOpen] = useState(false);
   const [retryDraft, setRetryDraft] = useState(item.answer || "");
@@ -536,9 +713,9 @@ function ItemCard({
   };
 
   return (
-    <article className="pg-card p-5 sm:p-6 space-y-5">
+    <article className="pg-card p-4 sm:p-6 space-y-5">
       <div className="flex items-start justify-between gap-4 flex-wrap">
-        <div className="flex-1 min-w-[240px] space-y-1.5">
+        <div className="flex-1 min-w-0 space-y-1.5">
           <div className="flex items-center gap-2 text-xs font-kr text-ink-subtle">
             <span className="font-mono-num font-semibold text-accent-ink">
               문항 {String(n).padStart(2, "0")}
@@ -647,14 +824,32 @@ function ItemCard({
           </span>
           <button
             type="button"
-            onClick={() => setPracticeOpen((v) => !v)}
-            className="pg-btn px-3 py-1.5 text-xs"
+            onClick={() => {
+              if (!hasPremium) {
+                onRequirePremium?.();
+                return;
+              }
+              setPracticeOpen((v) => !v);
+            }}
+            className="pg-btn px-3 py-1.5 text-xs min-h-[40px] sm:min-h-0"
           >
-            {practiceOpen ? "접기" : "직접 고쳐 쓰기"}
+            {!hasPremium ? (
+              <>
+                <Lock className="w-3.5 h-3.5 text-ink-placeholder" />
+                <span>직접 고쳐 쓰기</span>
+                <span className="rounded bg-accent-soft px-1.5 py-0.5 text-[10px] font-semibold text-accent-ink">
+                  프리미엄 200원
+                </span>
+              </>
+            ) : practiceOpen ? (
+              "접기"
+            ) : (
+              "직접 고쳐 쓰기"
+            )}
           </button>
         </div>
 
-        {practiceOpen && (
+        {hasPremium && practiceOpen && (
           <div className="space-y-3 pt-1">
             <textarea
               rows={3}
@@ -667,13 +862,13 @@ function ItemCard({
                 setRetryDraft(corrected);
               }}
               placeholder="결론부터 한 문장으로 꺼낸 뒤 본인의 실제 행동·수치, 시행착오, 지원 학교 연계를 넣어 다시 작성해 보세요."
-              className="pg-input w-full p-3 font-kr text-xs sm:text-sm"
+              className="pg-input w-full p-3 font-kr text-base sm:text-sm"
             />
             <div className="flex items-center gap-3 flex-wrap">
               <button
                 type="button"
                 onClick={evaluateRetry}
-                className="pg-btn-primary px-4 py-2 text-xs"
+                className="pg-btn-primary px-4 py-2 text-xs min-h-[42px] sm:min-h-0"
               >
                 재답변 즉시 진단하기
               </button>

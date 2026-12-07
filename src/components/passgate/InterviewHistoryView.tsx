@@ -112,11 +112,11 @@ export default function InterviewHistoryView({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0 w-full sm:w-auto">
           <button
             type="button"
             onClick={onOpenGrowth}
-            className="pg-btn px-3.5 py-2 text-xs font-kr"
+            className="pg-btn flex-1 sm:flex-initial px-3.5 py-2 text-xs font-kr min-h-[40px] sm:min-h-0"
           >
             <LineChartIcon className="w-3.5 h-3.5 text-accent-ink" />
             성장 그래프 보기
@@ -124,7 +124,7 @@ export default function InterviewHistoryView({
           <button
             type="button"
             onClick={onStartInterview}
-            className="pg-btn-primary px-3.5 py-2 text-xs font-kr"
+            className="pg-btn-primary flex-1 sm:flex-initial px-3.5 py-2 text-xs font-kr min-h-[40px] sm:min-h-0"
           >
             새 면접 연습
             <ArrowRight className="w-3.5 h-3.5" />
@@ -133,26 +133,26 @@ export default function InterviewHistoryView({
       </div>
 
       {/* Summary Strip */}
-      <dl className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-        <div className="pg-card p-4 space-y-1">
+      <dl className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
+        <div className="pg-card p-3.5 sm:p-4 space-y-1">
           <dt className="font-kr text-xs text-ink-subtle">총 완료 횟수</dt>
           <dd className="font-mono-num text-xl font-bold text-ink">
             {summary.count}회
           </dd>
         </div>
-        <div className="pg-card p-4 space-y-1">
+        <div className="pg-card p-3.5 sm:p-4 space-y-1">
           <dt className="font-kr text-xs text-ink-subtle">최근 면접 점수</dt>
           <dd className="font-mono-num text-xl font-bold text-ink">
             {summary.latest !== null ? `${summary.latest}점` : "—"}
           </dd>
         </div>
-        <div className="pg-card p-4 space-y-1">
+        <div className="pg-card p-3.5 sm:p-4 space-y-1">
           <dt className="font-kr text-xs text-ink-subtle">전체 평균 점수</dt>
           <dd className="font-mono-num text-xl font-bold text-ink">
             {summary.avg !== null ? `${summary.avg}점` : "—"}
           </dd>
         </div>
-        <div className="pg-card p-4 space-y-1">
+        <div className="pg-card p-3.5 sm:p-4 space-y-1">
           <dt className="font-kr text-xs text-ink-subtle">역대 최고 점수</dt>
           <dd className="font-mono-num text-xl font-bold text-accent-ink">
             {summary.best !== null ? `${summary.best}점` : "—"}
@@ -194,10 +194,10 @@ export default function InterviewHistoryView({
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="학교명 또는 질문 키워드로 이전 기록 검색…"
-                className="pg-input w-full pl-10 pr-4 py-2 font-kr text-sm"
+                className="pg-input w-full pl-10 pr-4 py-2 font-kr text-base sm:text-sm min-h-[42px] sm:min-h-0"
               />
             </div>
-            <div className="flex items-center gap-1 p-1 bg-surface-muted rounded-lg shrink-0 self-start">
+            <div className="flex items-center gap-1 p-1 bg-surface-muted rounded-lg shrink-0 w-full sm:w-auto overflow-x-auto scrollbar-none">
               {(
                 [
                   { id: "all", label: "전체" },
@@ -209,7 +209,7 @@ export default function InterviewHistoryView({
                   key={tab.id}
                   type="button"
                   onClick={() => setLevelFilter(tab.id)}
-                  className={`px-3 py-1.5 text-xs font-kr font-medium rounded-md transition-colors whitespace-nowrap ${
+                  className={`flex-1 sm:flex-initial px-3 py-1.5 text-xs font-kr font-medium rounded-md transition-colors whitespace-nowrap min-h-[36px] sm:min-h-0 ${
                     levelFilter === tab.id
                       ? "bg-surface text-ink shadow-sm font-semibold"
                       : "text-ink-subtle hover:text-ink"
@@ -233,7 +233,7 @@ export default function InterviewHistoryView({
                 const isOpen = expandedId === entry.id;
                 const isConfirmingDelete = confirmDeleteId === entry.id;
                 return (
-                  <div key={entry.id} className="p-5 space-y-4">
+                  <div key={entry.id} className="p-4 sm:p-5 space-y-4">
                     <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
                       <div className="space-y-1.5 min-w-0">
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-kr text-ink-subtle">
@@ -305,7 +305,7 @@ export default function InterviewHistoryView({
                             onClick={() =>
                               setExpandedId(isOpen ? null : entry.id)
                             }
-                            className="pg-btn px-3 py-1.5 text-xs font-kr"
+                            className="pg-btn px-3 py-1.5 text-xs font-kr min-h-[40px] sm:min-h-0"
                           >
                             {isOpen ? "접기" : "상세 보기"}
                             {isOpen ? (
@@ -323,14 +323,14 @@ export default function InterviewHistoryView({
                                   onDeleteEntry(entry.id);
                                   setConfirmDeleteId(null);
                                 }}
-                                className="px-2.5 py-1.5 text-xs font-kr font-semibold rounded-lg bg-danger text-white"
+                                className="px-2.5 py-1.5 text-xs font-kr font-semibold rounded-lg bg-danger text-white min-h-[40px] sm:min-h-0"
                               >
                                 삭제 확인
                               </button>
                               <button
                                 type="button"
                                 onClick={() => setConfirmDeleteId(null)}
-                                className="pg-btn px-2 py-1.5 text-xs font-kr"
+                                className="pg-btn px-2 py-1.5 text-xs font-kr min-h-[40px] sm:min-h-0"
                               >
                                 취소
                               </button>
@@ -339,7 +339,7 @@ export default function InterviewHistoryView({
                             <button
                               type="button"
                               onClick={() => setConfirmDeleteId(entry.id)}
-                              className="pg-btn p-1.5 text-ink-subtle hover:text-danger-ink"
+                              className="pg-btn p-2 sm:p-1.5 text-ink-subtle hover:text-danger-ink min-w-[40px] min-h-[40px] sm:min-w-0 sm:min-h-0"
                               title="이 기록 삭제"
                               aria-label="이 기록 삭제"
                             >

@@ -34,6 +34,14 @@ export const CREDIT_PACKAGES: readonly CreditPackage[] = [
     dailyLimit: PAYMENT_CONFIG.sevenDayPass.dailyLimit,
     priceKrw: PAYMENT_CONFIG.sevenDayPass.price,
   },
+  {
+    id: "premium",
+    title: "프리미엄 기능 해금",
+    description:
+      "압박·입학사정관 면접관, AI 학교 재학습, 영역별 성장 분석, 재답변 즉시 진단 영구 해금",
+    credits: 0,
+    priceKrw: PAYMENT_CONFIG.premium.price,
+  },
 ] as const;
 
 export type CreditOrderRecord = {
@@ -58,6 +66,7 @@ type UserCreditRecord = {
   credits: number;
   lastSyncedFsCredits: number;
   passExpiresAt: number;
+  hasPremium: boolean;
   dailyPassCount: number;
   dailyPassDate: string;
   totalGranted: number;
@@ -142,6 +151,7 @@ function normalizeRecordDefaults(rec: UserCreditRecord): void {
     rec.lastSyncedFsCredits = Math.max(1, rec.totalGranted || rec.credits || 1);
   }
   if (typeof rec.passExpiresAt !== "number") rec.passExpiresAt = 0;
+  if (typeof rec.hasPremium !== "boolean") rec.hasPremium = false;
   if (typeof rec.dailyPassCount !== "number") rec.dailyPassCount = 0;
   if (typeof rec.dailyPassDate !== "string") rec.dailyPassDate = "";
 }
@@ -153,6 +163,7 @@ function reconcileFirestoreEntitlements(
   if (ent === null || ent === undefined) return false;
   const fsCredits = typeof ent === "number" ? ent : ent.credits;
   const fsPassExpiresAt = typeof ent === "number" ? null : ent.passExpiresAt;
+  const fsHasPremium = typeof ent === "number" ? null : ent.hasPremium;
   let changed = false;
 
   // Add positive admin-approved credit increments without resurrecting spent credits
@@ -174,6 +185,11 @@ function reconcileFirestoreEntitlements(
     fsPassExpiresAt > rec.passExpiresAt
   ) {
     rec.passExpiresAt = Math.floor(fsPassExpiresAt);
+    changed = true;
+  }
+
+  if (fsHasPremium === true && !rec.hasPremium) {
+    rec.hasPremium = true;
     changed = true;
   }
 
@@ -206,6 +222,10 @@ export function ensureCreditAccount(
     typeof firestoreEntitlements === "number"
       ? 0
       : (firestoreEntitlements?.passExpiresAt ?? 0);
+  const fsHasPremium =
+    typeof firestoreEntitlements === "number"
+      ? false
+      : Boolean(firestoreEntitlements?.hasPremium);
 
   const initialCredits =
     typeof fsCredits === "number" &&
@@ -220,6 +240,7 @@ export function ensureCreditAccount(
     credits: initialCredits,
     lastSyncedFsCredits: Math.max(1, initialCredits),
     passExpiresAt: Math.max(0, Math.floor(fsPassExpiresAt)),
+    hasPremium: fsHasPremium,
     dailyPassCount: 0,
     dailyPassDate: "",
     totalGranted: initialCredits,
@@ -239,6 +260,7 @@ export type CreditSummaryPayload = {
   credits: number;
   passExpiresAt: number;
   hasActivePass: boolean;
+  hasPremium: boolean;
   dailyPassCount: number;
   dailyPassLimit: number;
   dailyPassRemaining: number;
@@ -265,6 +287,7 @@ export function getCreditSummary(
     credits: rec.credits,
     passExpiresAt: rec.passExpiresAt,
     hasActivePass,
+    hasPremium: Boolean(rec.hasPremium),
     dailyPassCount: effectiveDailyCount,
     dailyPassLimit: dailyLimit,
     dailyPassRemaining: Math.max(0, dailyLimit - effectiveDailyCount),
@@ -286,6 +309,7 @@ export function checkHasCredits(
   credits: number;
   passExpiresAt: number;
   hasActivePass: boolean;
+  hasPremium: boolean;
   dailyPassCount: number;
   dailyPassLimit: number;
   dailyPassRemaining: number;
@@ -296,6 +320,7 @@ export function checkHasCredits(
   const effectiveDailyCount =
     rec.dailyPassDate === todayKst ? rec.dailyPassCount : 0;
   const hasActivePass = rec.passExpiresAt > now;
+  const hasPremium = Boolean(rec.hasPremium);
 
   if (hasActivePass) {
     if (effectiveDailyCount >= dailyLimit) {
@@ -306,6 +331,7 @@ export function checkHasCredits(
         credits: rec.credits,
         passExpiresAt: rec.passExpiresAt,
         hasActivePass: true,
+        hasPremium,
         dailyPassCount: effectiveDailyCount,
         dailyPassLimit: dailyLimit,
         dailyPassRemaining: 0,
@@ -317,6 +343,7 @@ export function checkHasCredits(
       credits: rec.credits,
       passExpiresAt: rec.passExpiresAt,
       hasActivePass: true,
+      hasPremium,
       dailyPassCount: effectiveDailyCount,
       dailyPassLimit: dailyLimit,
       dailyPassRemaining: Math.max(0, dailyLimit - effectiveDailyCount),
@@ -331,6 +358,7 @@ export function checkHasCredits(
       credits: rec.credits,
       passExpiresAt: rec.passExpiresAt,
       hasActivePass: false,
+      hasPremium,
       dailyPassCount: effectiveDailyCount,
       dailyPassLimit: dailyLimit,
       dailyPassRemaining: Math.max(0, dailyLimit - effectiveDailyCount),
@@ -343,6 +371,7 @@ export function checkHasCredits(
     credits: rec.credits,
     passExpiresAt: rec.passExpiresAt,
     hasActivePass: false,
+    hasPremium,
     dailyPassCount: effectiveDailyCount,
     dailyPassLimit: dailyLimit,
     dailyPassRemaining: Math.max(0, dailyLimit - effectiveDailyCount),
@@ -389,6 +418,7 @@ export function consumeCreditForInterviewStart(
   creditsRemaining: number;
   passExpiresAt: number;
   hasActivePass: boolean;
+  hasPremium: boolean;
   dailyPassCount: number;
   dailyPassLimit: number;
   dailyPassRemaining: number;
@@ -399,6 +429,7 @@ export function consumeCreditForInterviewStart(
   const todayKst = getKstDateString(now);
   const dailyLimit = PAYMENT_CONFIG.sevenDayPass.dailyLimit;
   const hasActivePass = rec.passExpiresAt > now;
+  const hasPremium = Boolean(rec.hasPremium);
 
   if (hasActivePass) {
     const effectiveDailyCount =
@@ -411,6 +442,7 @@ export function consumeCreditForInterviewStart(
         creditsRemaining: rec.credits,
         passExpiresAt: rec.passExpiresAt,
         hasActivePass: true,
+        hasPremium,
         dailyPassCount: effectiveDailyCount,
         dailyPassLimit: dailyLimit,
         dailyPassRemaining: 0,
@@ -442,6 +474,7 @@ export function consumeCreditForInterviewStart(
       creditsRemaining: rec.credits,
       passExpiresAt: rec.passExpiresAt,
       hasActivePass: true,
+      hasPremium,
       dailyPassCount: rec.dailyPassCount,
       dailyPassLimit: dailyLimit,
       dailyPassRemaining: Math.max(0, dailyLimit - rec.dailyPassCount),
@@ -457,6 +490,7 @@ export function consumeCreditForInterviewStart(
       creditsRemaining: rec.credits,
       passExpiresAt: rec.passExpiresAt,
       hasActivePass: false,
+      hasPremium,
       dailyPassCount: rec.dailyPassDate === todayKst ? rec.dailyPassCount : 0,
       dailyPassLimit: dailyLimit,
       dailyPassRemaining: Math.max(
@@ -491,6 +525,7 @@ export function consumeCreditForInterviewStart(
     creditsRemaining: rec.credits,
     passExpiresAt: rec.passExpiresAt,
     hasActivePass: false,
+    hasPremium,
     dailyPassCount: currentDaily,
     dailyPassLimit: dailyLimit,
     dailyPassRemaining: Math.max(0, dailyLimit - currentDaily),
@@ -503,11 +538,13 @@ export function applyAdminApprovalSync(args: {
   planType: PaymentPlanType;
   creditsAfter?: number;
   passExpiresAt?: number;
+  hasPremium?: boolean;
   now?: number;
 }): {
   ok: true;
   credits: number;
   passExpiresAt: number;
+  hasPremium: boolean;
   order: CreditOrderRecord;
 } {
   const now = args.now ?? Date.now();
@@ -539,6 +576,29 @@ export function applyAdminApprovalSync(args: {
       ok: true,
       credits: rec.credits,
       passExpiresAt: rec.passExpiresAt,
+      hasPremium: Boolean(rec.hasPremium),
+      order,
+    };
+  }
+
+  if (args.planType === "premium") {
+    rec.hasPremium = true;
+    const order: CreditOrderRecord = {
+      orderId: `adm_${Date.now().toString(36)}_${crypto.randomBytes(4).toString("hex")}`,
+      packageId: "premium",
+      amountKrw: PAYMENT_CONFIG.premium.price,
+      creditsAdded: 0,
+      paymentMethod: "계좌이체(관리자승인)",
+      createdAt: new Date().toISOString(),
+    };
+    rec.purchases.push(order);
+    rec.updatedAt = new Date().toISOString();
+    saveStore(store);
+    return {
+      ok: true,
+      credits: rec.credits,
+      passExpiresAt: rec.passExpiresAt,
+      hasPremium: true,
       order,
     };
   }
@@ -570,6 +630,7 @@ export function applyAdminApprovalSync(args: {
     ok: true,
     credits: rec.credits,
     passExpiresAt: rec.passExpiresAt,
+    hasPremium: Boolean(rec.hasPremium),
     order,
   };
 }
@@ -584,6 +645,7 @@ export function purchaseCreditPackage(args: {
       ok: true;
       credits: number;
       passExpiresAt: number;
+      hasPremium: boolean;
       order: CreditOrderRecord;
     }
   | { ok: false; error: string } {
@@ -620,6 +682,29 @@ export function purchaseCreditPackage(args: {
       ok: true,
       credits: rec.credits,
       passExpiresAt: rec.passExpiresAt,
+      hasPremium: Boolean(rec.hasPremium),
+      order,
+    };
+  }
+
+  if (pkg.id === "premium") {
+    const order: CreditOrderRecord = {
+      orderId: `ord_${Date.now().toString(36)}_${crypto.randomBytes(4).toString("hex")}`,
+      packageId: pkg.id,
+      amountKrw: pkg.priceKrw,
+      creditsAdded: 0,
+      paymentMethod: cleanMethod,
+      createdAt: new Date().toISOString(),
+    };
+    rec.hasPremium = true;
+    rec.purchases.push(order);
+    rec.updatedAt = new Date().toISOString();
+    saveStore(store);
+    return {
+      ok: true,
+      credits: rec.credits,
+      passExpiresAt: rec.passExpiresAt,
+      hasPremium: true,
       order,
     };
   }
@@ -643,6 +728,7 @@ export function purchaseCreditPackage(args: {
     ok: true,
     credits: rec.credits,
     passExpiresAt: rec.passExpiresAt,
+    hasPremium: Boolean(rec.hasPremium),
     order,
   };
 }

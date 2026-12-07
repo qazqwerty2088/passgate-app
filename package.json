@@ -61,6 +61,7 @@
     "firebase": "^13.4.0",
     "firebase-admin": "^14.5.1",
     "input-otp": "^1.4.2",
+    "jspdf": "^4.2.1",
     "lucide-react": "^0.575.0",
     "pdfjs-dist": "^6.5.438",
     "react": "^19.2.0",

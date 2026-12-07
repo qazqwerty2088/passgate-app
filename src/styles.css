@@ -228,6 +228,7 @@
   body {
     background-color: var(--pg-canvas);
     color: var(--pg-ink);
+    overflow-x: clip;
     font-family:
       "Plus Jakarta Sans",
       "Noto Sans KR",
@@ -238,6 +239,12 @@
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     line-height: 1.55;
+  }
+
+  button,
+  [role="button"],
+  a {
+    touch-action: manipulation;
   }
 
   button:not(:disabled),
@@ -373,6 +380,15 @@
 .scrollbar-thin::-webkit-scrollbar-thumb {
   background: var(--pg-scrollbar-thumb);
   border-radius: 9999px;
+}
+
+.scrollbar-none {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
 }
 
 @keyframes pg-fade-up {
@@ -521,16 +537,33 @@
 
 .pg-scroll-section {
   transition:
-    opacity 420ms cubic-bezier(0.16, 1, 0.3, 1),
-    transform 420ms cubic-bezier(0.16, 1, 0.3, 1);
+    opacity 460ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 460ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .pg-scroll-section[data-reveal="pending"] {
   opacity: 0;
-  transform: translateY(14px);
+  transform: translateY(16px);
 }
 
 .pg-scroll-section[data-reveal="visible"] {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.pg-scroll-item {
+  transition:
+    opacity 440ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 440ms cubic-bezier(0.16, 1, 0.3, 1);
+  transition-delay: calc(var(--pg-stagger, 0) * 80ms);
+}
+
+[data-reveal="pending"] .pg-scroll-item {
+  opacity: 0;
+  transform: translateY(14px);
+}
+
+[data-reveal="visible"] .pg-scroll-item {
   opacity: 1;
   transform: translateY(0);
 }
@@ -550,6 +583,32 @@
   transition: opacity 120ms linear;
 }
 
+@keyframes pg-confetti-fall {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -16px, 0) rotate(0deg) scale(0.85);
+  }
+  12% {
+    opacity: 1;
+  }
+  85% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--pg-confetti-drift, 24px), 100vh, 0)
+      rotate(var(--pg-confetti-spin, 540deg)) scale(0.95);
+  }
+}
+
+.pg-confetti-piece {
+  position: absolute;
+  top: -14px;
+  will-change: transform, opacity;
+  animation: pg-confetti-fall var(--pg-confetti-duration, 2.6s)
+    cubic-bezier(0.2, 0.75, 0.35, 1) var(--pg-confetti-delay, 0ms) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-pg-fade-up,
   .animate-pg-wave-1,
@@ -564,8 +623,14 @@
   .animate-pg-tut-toggle {
     animation: none !important;
   }
+  .pg-confetti-piece {
+    animation: none !important;
+    opacity: 0 !important;
+  }
   .pg-scroll-section,
-  .pg-scroll-section[data-reveal="pending"] {
+  .pg-scroll-section[data-reveal="pending"],
+  .pg-scroll-item,
+  [data-reveal="pending"] .pg-scroll-item {
     opacity: 1;
     transform: none;
     transition: none;

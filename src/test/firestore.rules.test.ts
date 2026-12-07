@@ -15,6 +15,7 @@ describe("passgate Firestore security rules invariants (Dirty Dozen audit)", () 
   it("restricts initial /users/{userId} creation strictly to credits == 1 and no pass fields", () => {
     expect(rulesSource).toContain("incoming().credits == 1");
     expect(rulesSource).toContain("!('passExpiresAt' in incoming())");
+    expect(rulesSource).toContain("!('hasPremium' in incoming())");
     expect(rulesSource).toContain("!('dailyPassCount' in incoming())");
     expect(rulesSource).toContain("isVerifiedOwner(userId)");
   });
@@ -25,10 +26,13 @@ describe("passgate Firestore security rules invariants (Dirty Dozen audit)", () 
       "incoming().get('passExpiresAt', 0) == existing().get('passExpiresAt', 0)",
     );
     expect(rulesSource).toContain(
+      "incoming().get('hasPremium', false) == existing().get('hasPremium', false)",
+    );
+    expect(rulesSource).toContain(
       "incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])",
     );
     expect(rulesSource).toContain(
-      "incoming().diff(existing()).affectedKeys().hasOnly(['credits', 'passExpiresAt', 'updatedAt'])",
+      "incoming().diff(existing()).affectedKeys().hasOnly(['credits', 'passExpiresAt', 'hasPremium', 'updatedAt'])",
     );
   });
 
@@ -39,6 +43,9 @@ describe("passgate Firestore security rules invariants (Dirty Dozen audit)", () 
     );
     expect(rulesSource).toContain(
       "(data.planType == 'seven_day_pass' && data.amount == 2500)",
+    );
+    expect(rulesSource).toContain(
+      "(data.planType == 'premium' && data.amount == 200)",
     );
     expect(rulesSource).toContain("incoming().status == 'pending'");
     expect(rulesSource).toContain(

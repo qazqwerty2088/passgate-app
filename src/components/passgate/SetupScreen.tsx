@@ -25,6 +25,8 @@ import {
   ClipboardList,
   ChevronDown,
   ChevronUp,
+  MessageCircle,
+  Scale,
 } from "lucide-react";
 import {
   LEVELS,
@@ -33,6 +35,7 @@ import {
   type InterviewerId,
   type InterviewLevel,
   type InterviewMode,
+  type InterviewTone,
   type PreselectedSchool,
   type SchoolBriefing,
 } from "@/lib/passgate/types";
@@ -67,6 +70,7 @@ import {
   normalizeSchoolText,
   scoreSchoolMatch,
 } from "@/lib/passgate/schoolAbbrev";
+import type { PaymentPlanType } from "@/config/paymentConfig";
 import {
   getCachedSelfState,
   subscribeSocialEvents,
@@ -84,9 +88,12 @@ type Props = {
     schoolLocation?: string,
     preloadedBriefing?: SchoolBriefing | null,
     academicRecords?: AcademicRecords | null,
+    interviewTone?: InterviewTone,
   ) => Promise<boolean> | boolean;
   selectedInterviewer: InterviewerId;
   onChangeInterviewer: (id: InterviewerId) => void;
+  selectedTone?: InterviewTone;
+  onChangeTone?: (tone: InterviewTone) => void;
   onBackToLobby: () => void;
   isGuest: boolean;
   userEmail: string | null;
@@ -95,12 +102,13 @@ type Props = {
   credits?: number | null;
   passExpiresAt?: number | null;
   hasActivePass?: boolean;
+  hasPremium?: boolean;
   dailyPassCount?: number | null;
   dailyPassLimit?: number | null;
   dailyPassRemaining?: number | null;
   creditsLoading?: boolean;
   onGoogleSignIn?: () => Promise<void>;
-  onOpenPaymentModal?: () => void;
+  onOpenPaymentModal?: ((plan?: PaymentPlanType) => void) | undefined;
   onSignOut: () => void;
   initialSchool?: PreselectedSchool | null;
   initialAcademicRecords?: AcademicRecords | null;
@@ -109,11 +117,14 @@ type Props = {
 
 const COUNT_OPTIONS = [3, 5, 7, 10] as const;
 const MINUTE_OPTIONS = [3, 5, 10, 15] as const;
+const FREE_TIMED_MAX_MINUTES = 5;
 
 export default function SetupScreen({
   onStart,
   selectedInterviewer,
   onChangeInterviewer,
+  selectedTone,
+  onChangeTone,
   onBackToLobby,
   isGuest,
   userEmail,
@@ -122,6 +133,7 @@ export default function SetupScreen({
   credits = null,
   passExpiresAt = null,
   hasActivePass = false,
+  hasPremium = false,
   dailyPassCount = null,
   dailyPassLimit = null,
   dailyPassRemaining = null,
@@ -227,6 +239,14 @@ export default function SetupScreen({
   const [questionCount, setQuestionCount] = useState<number>(7);
   const [durationMinutes, setDurationMinutes] = useState<number>(5);
   const [guestModeNotice, setGuestModeNotice] = useState(false);
+  const [localTone, setLocalTone] = useState<InterviewTone>(
+    selectedTone ?? "formal",
+  );
+  const interviewTone: InterviewTone = selectedTone ?? localTone;
+  const handleSelectTone = (tone: InterviewTone) => {
+    setLocalTone(tone);
+    onChangeTone?.(tone);
+  };
 
   const inputRef = useRef<HTMLInputElement>(null);
   const [cachedUsername, setCachedUsername] = useState(
@@ -558,23 +578,39 @@ export default function SetupScreen({
   const activePass = Boolean(
     hasActivePass || (passExpiresAt && passExpiresAt > Date.now()),
   );
+  const canUseUnlimited = activePass;
   const passDailyLimit = dailyPassLimit ?? 10;
   const passRemainingToday =
     dailyPassRemaining ?? Math.max(0, passDailyLimit - (dailyPassCount ?? 0));
   const passExhaustedToday = activePass && passRemainingToday <= 0;
   const needsCharge = !activePass && credits !== null && credits <= 0;
 
+  useEffect(() => {
+    if (!canUseUnlimited && modeKind === "unlimited") {
+      setModeKind("count");
+    }
+  }, [canUseUnlimited, modeKind]);
+
+  useEffect(() => {
+    if (!hasPremium && durationMinutes !== FREE_TIMED_MAX_MINUTES) {
+      setDurationMinutes(FREE_TIMED_MAX_MINUTES);
+    }
+  }, [hasPremium, durationMinutes]);
+
   const start = async () => {
     if (!canStart || !verifiedSchool) return;
     if ((needsCharge || passExhaustedToday) && onOpenPaymentModal) {
-      onOpenPaymentModal();
+      onOpenPaymentModal(passExhaustedToday ? "seven_day_pass" : "credit_pack");
       return;
     }
+    const resolvedTimedMinutes = hasPremium
+      ? Math.max(1, Math.min(60, durationMinutes))
+      : FREE_TIMED_MAX_MINUTES;
     const resolvedMode: InterviewMode =
-      modeKind === "unlimited" && (!isGuest || isDev)
+      modeKind === "unlimited" && canUseUnlimited
         ? { kind: "unlimited" }
         : modeKind === "timed"
-          ? { kind: "timed", minutes: durationMinutes }
+          ? { kind: "timed", minutes: resolvedTimedMinutes }
           : { kind: "count", count: questionCount };
     const cleanMajor = majorName.trim();
     const fullTargetSchool = cleanMajor
@@ -592,6 +628,7 @@ export default function SetupScreen({
         verifiedSchool.location,
         learnedBriefing,
         currentAcademicRecords,
+        interviewTone,
       );
       if (ok) {
         setResume("");
@@ -619,41 +656,43 @@ export default function SetupScreen({
   return (
     <div className="min-h-screen flex flex-col bg-canvas">
       <header className="border-b border-border bg-header backdrop-blur sticky top-0 z-20">
-        <div className="max-w-5xl mx-auto px-6 h-16 flex items-center justify-between gap-6">
-          <div className="flex items-center gap-4">
+        <div className="max-w-5xl mx-auto px-3.5 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-6">
+          <div className="flex items-center gap-2.5 sm:gap-4 min-w-0">
             <button
               type="button"
               onClick={onBackToLobby}
-              className="inline-flex items-center gap-1.5 text-xs font-kr font-medium text-ink-muted hover:text-ink whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 text-xs font-kr font-medium text-ink-muted hover:text-ink whitespace-nowrap min-h-[38px] sm:min-h-0"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
-              대시보드
+              <span className="hidden sm:inline">대시보드</span>
+              <span className="sm:hidden">홈</span>
             </button>
             <span className="text-border-strong">|</span>
             <PassgateLogo size={24} />
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
             <CreditStatusBadge
               credits={credits}
               passExpiresAt={passExpiresAt}
               hasActivePass={hasActivePass}
+              hasPremium={hasPremium}
               dailyPassCount={dailyPassCount}
               dailyPassLimit={dailyPassLimit}
               dailyPassRemaining={dailyPassRemaining}
               loading={creditsLoading}
-              onClick={onOpenPaymentModal}
+              onClick={() => onOpenPaymentModal?.()}
             />
             <ThemeToggleButton compact />
             <SettingsHeaderButton compact />
-            <span className="hidden sm:inline text-xs font-kr text-ink-subtle whitespace-nowrap">
+            <span className="hidden lg:inline text-xs font-kr text-ink-subtle whitespace-nowrap">
               {isGuest ? "게스트" : (userEmail ?? "사용자")}
               {isDev ? " · 전체 권한" : ""}
             </span>
             <button
               type="button"
               onClick={onSignOut}
-              className="pg-btn px-3 py-1.5 text-xs"
+              className="pg-btn px-2.5 sm:px-3 py-1.5 text-xs min-w-[38px] min-h-[38px] sm:min-w-0 sm:min-h-0"
               title={isGuest ? "나가기" : "로그아웃"}
             >
               <LogOut className="w-3.5 h-3.5" />
@@ -665,7 +704,7 @@ export default function SetupScreen({
         </div>
       </header>
 
-      <main className="flex-1 max-w-4xl w-full mx-auto px-6 py-8 sm:py-10 space-y-10">
+      <main className="flex-1 max-w-4xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-10 space-y-8 sm:space-y-10">
         <section className="space-y-2">
           <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-ink">
             모의면접 환경 설정
@@ -684,8 +723,8 @@ export default function SetupScreen({
                 게스트 체험 모드로 이용 중입니다
               </p>
               <p>
-                기본 평가 리포트가 제공되며 무제한 면접은 로그인 후 이용할 수
-                있습니다.
+                기본 평가 리포트가 제공되며 자유 심층(무제한) 모드는 Google
+                로그인 및 7일 사용권(2,500원) 등록 후 이용할 수 있습니다.
               </p>
             </div>
           </div>
@@ -740,7 +779,7 @@ export default function SetupScreen({
 
           <SchoolTypesPanel initialLevel={level} compact />
 
-          <div className="pg-card p-5 space-y-4">
+          <div className="pg-card p-4 sm:p-5 space-y-4">
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <label
                 htmlFor="school-directory-search"
@@ -791,10 +830,10 @@ export default function SetupScreen({
                     }
                   }}
                   placeholder="학교명 또는 줄임말 검색 (예: 전남외고, 외대부고, 가락고, 고대, 충남대)…"
-                  className="pg-input w-full pl-10 pr-3.5 py-2.5 font-kr text-sm"
+                  className="pg-input w-full pl-10 pr-3.5 py-2.5 font-kr text-base sm:text-sm min-h-[44px] sm:min-h-0"
                 />
               </div>
-              <div className="flex items-center gap-1 p-1 bg-surface-muted rounded-lg shrink-0">
+              <div className="flex items-center gap-1 p-1 bg-surface-muted rounded-lg shrink-0 w-full sm:w-auto">
                 {(
                   [
                     { id: "all", label: "전체" },
@@ -806,7 +845,7 @@ export default function SetupScreen({
                     key={tab.id}
                     type="button"
                     onClick={() => setSchoolFilterLevel(tab.id)}
-                    className={`px-3 py-1.5 text-xs font-kr font-medium rounded-md transition-colors whitespace-nowrap ${
+                    className={`flex-1 sm:flex-initial px-3 py-1.5 text-xs font-kr font-medium rounded-md transition-colors whitespace-nowrap min-h-[38px] sm:min-h-0 ${
                       schoolFilterLevel === tab.id
                         ? "bg-surface text-ink shadow-sm font-semibold"
                         : "text-ink-subtle hover:text-ink"
@@ -1015,7 +1054,7 @@ export default function SetupScreen({
                         ? "예: 이공계열, 인문사회계열 (비워도 무관)"
                         : "예: 컴퓨터공학부, 경영학과, 의예과 (비워도 무관)"
                     }
-                    className="pg-input w-full px-3.5 py-2 font-kr text-sm"
+                    className="pg-input w-full px-3.5 py-2 font-kr text-base sm:text-sm min-h-[42px] sm:min-h-0"
                   />
                 </div>
               </div>
@@ -1048,13 +1087,27 @@ export default function SetupScreen({
                   <button
                     type="button"
                     disabled={learningSchool}
-                    onClick={() => void handleAiDeepLearnSchool()}
-                    className="pg-btn px-3 py-1.5 text-xs border-success-border bg-surface text-success-ink hover:bg-surface-hover disabled:opacity-60"
+                    onClick={() => {
+                      if (!hasPremium) {
+                        onOpenPaymentModal?.("premium");
+                        return;
+                      }
+                      void handleAiDeepLearnSchool();
+                    }}
+                    className="pg-btn px-3 py-1.5 text-xs border-success-border bg-surface text-success-ink hover:bg-surface-hover disabled:opacity-60 min-h-[40px] sm:min-h-0"
                   >
                     {learningSchool ? (
                       <>
                         <Loader2 className="w-3.5 h-3.5 animate-spin" />
                         심층 학습 중…
+                      </>
+                    ) : !hasPremium ? (
+                      <>
+                        <Lock className="w-3.5 h-3.5 text-ink-placeholder" />
+                        <span>AI 웹검색으로 다시 심층 학습</span>
+                        <span className="rounded bg-accent-soft px-1.5 py-0.5 text-[10px] font-semibold text-accent-ink">
+                          프리미엄 200원
+                        </span>
                       </>
                     ) : (
                       <>
@@ -1219,7 +1272,7 @@ export default function SetupScreen({
 
           <div className="pg-card overflow-hidden">
             {/* Application Form Document Banner */}
-            <div className="px-5 py-3.5 bg-surface-muted border-b border-border flex flex-wrap items-center justify-between gap-2 text-xs font-kr">
+            <div className="px-4 sm:px-5 py-3.5 bg-surface-muted border-b border-border flex flex-wrap items-center justify-between gap-2 text-xs font-kr">
               <div className="flex items-center gap-2 font-semibold text-ink">
                 <ClipboardList className="w-4 h-4 text-accent-ink shrink-0" />
                 <span>
@@ -1233,7 +1286,7 @@ export default function SetupScreen({
               </span>
             </div>
 
-            <div className="p-5 space-y-6">
+            <div className="p-4 sm:p-5 space-y-6">
               {/* 가. 학업 성취도 기록표 및 학년·학기별 성취도 그래프 (자율) */}
               <AcademicAchievementPanel
                 level={level}
@@ -1264,7 +1317,7 @@ export default function SetupScreen({
                     <button
                       type="button"
                       onClick={() => setRecordExpanded((v) => !v)}
-                      className="pg-btn px-2.5 py-1 text-xs"
+                      className="pg-btn px-2.5 py-1 text-xs min-h-[36px] sm:min-h-0"
                     >
                       {recordExpanded ? (
                         <>
@@ -1302,7 +1355,7 @@ export default function SetupScreen({
                           value={recordSubjects}
                           onChange={(e) => setRecordSubjects(e.target.value)}
                           placeholder="예: [수학/정보 세특] 교내 급식 대기열 데이터를 2주간 수집해 대기행렬 시뮬레이션 모델을 구현하고 오차 원인을 비교 검증함."
-                          className="pg-input w-full p-2.5 font-kr text-xs sm:text-sm leading-relaxed resize-y scrollbar-thin"
+                          className="pg-input w-full p-2.5 font-kr text-base sm:text-sm leading-relaxed resize-y scrollbar-thin"
                         />
                       </div>
                     </div>
@@ -1326,7 +1379,7 @@ export default function SetupScreen({
                           value={recordActivities}
                           onChange={(e) => setRecordActivities(e.target.value)}
                           placeholder="예: [동아리/자율] 과학탐구반 기장으로 신입 부원 실험 안전 매뉴얼을 개편하고, 지역 환경 측정 프로젝트를 4개월간 주도함."
-                          className="pg-input w-full p-2.5 font-kr text-xs sm:text-sm leading-relaxed resize-y scrollbar-thin"
+                          className="pg-input w-full p-2.5 font-kr text-base sm:text-sm leading-relaxed resize-y scrollbar-thin"
                         />
                       </div>
                     </div>
@@ -1352,7 +1405,7 @@ export default function SetupScreen({
                             setRecordBehaviorReading(e.target.value)
                           }
                           placeholder="예: [행특/독서] 모둠 활동에서 이견을 근거 중심으로 중재하는 편이며, 『이기적 유전자』 등을 읽고 후속 비평 에세이를 작성함."
-                          className="pg-input w-full p-2.5 font-kr text-xs sm:text-sm leading-relaxed resize-y scrollbar-thin"
+                          className="pg-input w-full p-2.5 font-kr text-base sm:text-sm leading-relaxed resize-y scrollbar-thin"
                         />
                       </div>
                     </div>
@@ -1462,7 +1515,7 @@ export default function SetupScreen({
                     }}
                     placeholder="지원 동기, 가장 몰입했던 탐구 경험과 실패·극복 과정을 작성하세요. (생활기록부를 이미 20자 이상 작성한 경우 비워두어도 시작할 수 있습니다)"
                     rows={6}
-                    className="pg-input w-full p-4 font-kr text-sm leading-relaxed resize-y scrollbar-thin"
+                    className="pg-input w-full p-3.5 sm:p-4 font-kr text-base sm:text-sm leading-relaxed resize-y scrollbar-thin"
                   />
                 </div>
 
@@ -1512,34 +1565,129 @@ export default function SetupScreen({
             description="실전 환경에 맞추어 면접관 성향과 질문 진행 방식을 선택하세요."
           />
 
-          <div className="pg-card p-5 space-y-5">
+          <div className="pg-card p-4 sm:p-5 space-y-5">
             <div className="space-y-2">
               <p className="font-kr text-xs font-semibold text-ink-secondary">
                 면접관 스타일
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                 {INTERVIEWER_CATALOG.map((iv) => {
-                  const active = selectedInterviewer === iv.id;
+                  const requiresPremium =
+                    iv.id !== "warm_mentor" && !hasPremium;
+                  const active =
+                    selectedInterviewer === iv.id && !requiresPremium;
                   return (
                     <button
                       key={iv.id}
                       type="button"
-                      onClick={() => onChangeInterviewer(iv.id)}
-                      className={`p-3 rounded-lg border text-left transition-colors ${
+                      onClick={() => {
+                        if (requiresPremium) {
+                          onOpenPaymentModal?.("premium");
+                          return;
+                        }
+                        onChangeInterviewer(iv.id);
+                      }}
+                      className={`p-3 rounded-lg border text-left transition-colors min-h-[54px] ${
                         active
                           ? "border-accent bg-accent-soft"
-                          : "border-border bg-surface hover:bg-surface-hover"
+                          : requiresPremium
+                            ? "border-border bg-surface-muted/70 hover:bg-surface-hover"
+                            : "border-border bg-surface hover:bg-surface-hover"
                       }`}
                     >
-                      <p className="font-kr text-xs font-bold text-ink">
-                        {iv.roleTitle}
-                      </p>
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="font-kr text-xs font-bold text-ink">
+                          {iv.roleTitle}
+                        </p>
+                        {requiresPremium && (
+                          <span className="inline-flex items-center gap-1 rounded border border-accent-border bg-accent-soft px-1.5 py-0.5 text-[10px] font-semibold text-accent-ink shrink-0">
+                            <Lock className="w-2.5 h-2.5" />
+                            프리미엄 200원
+                          </span>
+                        )}
+                      </div>
                       <p className="font-kr text-[11px] text-ink-subtle mt-0.5">
                         {iv.styleTag}
                       </p>
                     </button>
                   );
                 })}
+              </div>
+            </div>
+
+            <div className="border-t border-border pt-4 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <p className="font-kr text-xs font-semibold text-ink-secondary">
+                  면접 질문 어조 (Interview Tone)
+                </p>
+                <span className="font-kr text-[11px] text-ink-subtle">
+                  AI 면접 프롬프트 어조에 즉시 반영됩니다
+                </span>
+              </div>
+              <div
+                className="grid grid-cols-1 sm:grid-cols-2 gap-2.5"
+                role="group"
+                aria-label="면접 질문 어조 선택"
+              >
+                <button
+                  type="button"
+                  aria-pressed={interviewTone === "formal"}
+                  onClick={() => handleSelectTone("formal")}
+                  className={`flex items-start gap-3 p-3.5 rounded-lg border text-left transition-colors ${
+                    interviewTone === "formal"
+                      ? "border-accent bg-accent-soft"
+                      : "border-border bg-surface hover:bg-surface-hover"
+                  }`}
+                >
+                  <Scale
+                    className={`w-4 h-4 mt-0.5 shrink-0 ${
+                      interviewTone === "formal"
+                        ? "text-accent-ink"
+                        : "text-ink-subtle"
+                    }`}
+                  />
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <p className="font-kr text-sm font-semibold text-ink">
+                        격식 있는 어조 (Formal)
+                      </p>
+                    </div>
+                    <p className="font-kr text-xs text-ink-muted mt-0.5">
+                      실제 입학 평가장처럼 정중한 합쇼체(~습니까?)로 구조화해
+                      질문합니다.
+                    </p>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  aria-pressed={interviewTone === "conversational"}
+                  onClick={() => handleSelectTone("conversational")}
+                  className={`flex items-start gap-3 p-3.5 rounded-lg border text-left transition-colors ${
+                    interviewTone === "conversational"
+                      ? "border-accent bg-accent-soft"
+                      : "border-border bg-surface hover:bg-surface-hover"
+                  }`}
+                >
+                  <MessageCircle
+                    className={`w-4 h-4 mt-0.5 shrink-0 ${
+                      interviewTone === "conversational"
+                        ? "text-accent-ink"
+                        : "text-ink-subtle"
+                    }`}
+                  />
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <p className="font-kr text-sm font-semibold text-ink">
+                        대화형 어조 (Conversational)
+                      </p>
+                    </div>
+                    <p className="font-kr text-xs text-ink-muted mt-0.5">
+                      교수·선배 멘토와 마주 앉아 대화하듯 부드러운 해요체로 답변
+                      흐름을 이어 묻습니다.
+                    </p>
+                  </div>
+                </button>
               </div>
             </div>
 
@@ -1664,23 +1812,26 @@ export default function SetupScreen({
                     시간 제한 면접
                   </p>
                   <p className="font-kr text-xs text-ink-subtle mt-0.5">
-                    설정한 분 동안 연속 진행
+                    {!hasPremium
+                      ? "최대 5분 진행 · 시간 선택은 200원 프리미엄"
+                      : "설정한 분 동안 연속 진행"}
                   </p>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => {
-                    if (isGuest && !isDev) {
+                    if (!canUseUnlimited) {
                       setGuestModeNotice(true);
+                      onOpenPaymentModal?.("seven_day_pass");
                       return;
                     }
                     setGuestModeNotice(false);
                     setModeKind("unlimited");
                   }}
                   className={`p-3.5 rounded-lg border text-left transition-colors ${
-                    isGuest && !isDev
-                      ? "border-border bg-surface-muted opacity-60 cursor-not-allowed"
+                    !canUseUnlimited
+                      ? "border-border bg-surface-muted opacity-80 hover:border-accent-border"
                       : modeKind === "unlimited"
                         ? "border-accent bg-accent-soft"
                         : "border-border bg-surface hover:bg-surface-hover"
@@ -1689,15 +1840,18 @@ export default function SetupScreen({
                   <div className="flex items-center justify-between">
                     <InfinityIcon
                       className={`w-4 h-4 ${
-                        isGuest && !isDev
+                        !canUseUnlimited
                           ? "text-ink-placeholder"
                           : modeKind === "unlimited"
                             ? "text-accent-ink"
                             : "text-ink-subtle"
                       }`}
                     />
-                    {isGuest && !isDev ? (
-                      <Lock className="w-3.5 h-3.5 text-ink-placeholder" />
+                    {!canUseUnlimited ? (
+                      <span className="inline-flex items-center gap-1 rounded border border-accent-border bg-accent-soft px-1.5 py-0.5 text-[10px] font-kr font-semibold text-accent-ink">
+                        <Lock className="w-2.5 h-2.5" />
+                        7일 패스 전용
+                      </span>
                     ) : (
                       modeKind === "unlimited" && (
                         <CheckCircle2 className="w-4 h-4 text-accent-ink" />
@@ -1708,8 +1862,8 @@ export default function SetupScreen({
                     자유 심층(무제한)
                   </p>
                   <p className="font-kr text-xs text-ink-subtle mt-0.5">
-                    {isGuest && !isDev
-                      ? "로그인 회원 전용"
+                    {!canUseUnlimited
+                      ? "7일 사용권(2,500원) 이용 중 해금"
                       : "종료 전까지 연속 질문"}
                   </p>
                 </button>
@@ -1725,7 +1879,7 @@ export default function SetupScreen({
                       key={c}
                       type="button"
                       onClick={() => setQuestionCount(c)}
-                      className={`px-3.5 py-1.5 text-xs font-mono-num rounded-md border transition-colors ${
+                      className={`px-3.5 py-2 sm:py-1.5 text-xs font-mono-num rounded-md border transition-colors min-h-[38px] sm:min-h-0 ${
                         questionCount === c
                           ? "border-accent bg-accent text-primary-foreground font-semibold"
                           : "border-border-strong bg-surface text-ink-secondary hover:border-border-hover"
@@ -1743,30 +1897,59 @@ export default function SetupScreen({
                     <span className="font-kr text-xs text-ink-muted mr-1">
                       전체 면접 시간:
                     </span>
-                    {MINUTE_OPTIONS.map((m) => (
-                      <button
-                        key={m}
-                        type="button"
-                        onClick={() => setDurationMinutes(m)}
-                        className={`px-3.5 py-1.5 text-xs font-mono-num rounded-md border transition-colors ${
-                          durationMinutes === m
-                            ? "border-accent bg-accent text-primary-foreground font-semibold"
-                            : "border-border-strong bg-surface text-ink-secondary hover:border-border-hover"
-                        }`}
-                      >
-                        {m}분
-                      </button>
-                    ))}
+                    {!hasPremium && (
+                      <span className="inline-flex items-center gap-1 rounded border border-accent-border bg-accent-soft px-1.5 py-0.5 text-[10px] font-kr font-semibold text-accent-ink">
+                        <Lock className="w-2.5 h-2.5" />
+                        프리미엄 200원
+                      </span>
+                    )}
+                    {MINUTE_OPTIONS.map((m) => {
+                      const isLockedOption = !hasPremium;
+                      const isActiveOption = hasPremium
+                        ? durationMinutes === m
+                        : m === FREE_TIMED_MAX_MINUTES;
+                      return (
+                        <button
+                          key={m}
+                          type="button"
+                          onClick={() => {
+                            if (isLockedOption) {
+                              onOpenPaymentModal?.("premium");
+                              return;
+                            }
+                            setDurationMinutes(m);
+                          }}
+                          className={`inline-flex items-center justify-center gap-1 px-3.5 py-2 sm:py-1.5 text-xs font-mono-num rounded-md border transition-colors min-h-[38px] sm:min-h-0 ${
+                            isActiveOption
+                              ? "border-accent bg-accent text-primary-foreground font-semibold"
+                              : isLockedOption
+                                ? "border-border bg-surface-muted text-ink-subtle opacity-75 hover:border-accent-border"
+                                : "border-border-strong bg-surface text-ink-secondary hover:border-border-hover"
+                          }`}
+                        >
+                          {isLockedOption && m !== FREE_TIMED_MAX_MINUTES && (
+                            <Lock className="w-2.5 h-2.5 shrink-0" />
+                          )}
+                          {m}분
+                        </button>
+                      );
+                    })}
                     <div className="inline-flex items-center gap-1.5 ml-1">
                       <span className="font-kr text-xs text-ink-subtle">
                         직접 입력
                       </span>
                       <button
                         type="button"
-                        onClick={() =>
-                          setDurationMinutes((m) => Math.max(1, m - 1))
-                        }
-                        className="pg-btn px-2 py-1 text-xs font-mono-num"
+                        onClick={() => {
+                          if (!hasPremium) {
+                            onOpenPaymentModal?.("premium");
+                            return;
+                          }
+                          setDurationMinutes((m) => Math.max(1, m - 1));
+                        }}
+                        className={`pg-btn px-2 py-1 text-xs font-mono-num min-w-[40px] min-h-[40px] sm:min-w-0 sm:min-h-0 ${
+                          !hasPremium ? "opacity-65" : ""
+                        }`}
                         aria-label="1분 줄이기"
                       >
                         -
@@ -1774,23 +1957,45 @@ export default function SetupScreen({
                       <input
                         type="number"
                         min={1}
-                        max={60}
-                        value={durationMinutes}
+                        max={hasPremium ? 60 : FREE_TIMED_MAX_MINUTES}
+                        readOnly={!hasPremium}
+                        value={
+                          hasPremium ? durationMinutes : FREE_TIMED_MAX_MINUTES
+                        }
+                        onClick={() => {
+                          if (!hasPremium) {
+                            onOpenPaymentModal?.("premium");
+                          }
+                        }}
                         onChange={(e) => {
+                          if (!hasPremium) {
+                            onOpenPaymentModal?.("premium");
+                            return;
+                          }
                           const raw = Number.parseInt(e.target.value, 10);
                           if (!Number.isNaN(raw)) {
                             setDurationMinutes(Math.max(1, Math.min(60, raw)));
                           }
                         }}
                         aria-label="면접 진행 시간(분)"
-                        className="pg-input w-16 px-2 py-1 text-center font-mono-num text-xs"
+                        className={`pg-input w-16 px-2 py-1 text-center font-mono-num text-base sm:text-xs min-h-[40px] sm:min-h-0 ${
+                          !hasPremium
+                            ? "cursor-pointer bg-surface-muted text-ink-muted"
+                            : ""
+                        }`}
                       />
                       <button
                         type="button"
-                        onClick={() =>
-                          setDurationMinutes((m) => Math.min(60, m + 1))
-                        }
-                        className="pg-btn px-2 py-1 text-xs font-mono-num"
+                        onClick={() => {
+                          if (!hasPremium) {
+                            onOpenPaymentModal?.("premium");
+                            return;
+                          }
+                          setDurationMinutes((m) => Math.min(60, m + 1));
+                        }}
+                        className={`pg-btn px-2 py-1 text-xs font-mono-num min-w-[40px] min-h-[40px] sm:min-w-0 sm:min-h-0 ${
+                          !hasPremium ? "opacity-65" : ""
+                        }`}
                         aria-label="1분 늘리기"
                       >
                         +
@@ -1800,6 +2005,25 @@ export default function SetupScreen({
                       </span>
                     </div>
                   </div>
+                  {!hasPremium && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-accent-border bg-accent-soft px-3 py-2">
+                      <p className="font-kr text-xs text-accent-ink flex items-center gap-1.5">
+                        <Lock className="w-3.5 h-3.5 shrink-0" />
+                        200원 프리미엄 없이 이용 시 면접 시간은 최대 5분(5분
+                        고정)으로 진행되며, 시간 직접 선택(1~60분)은
+                        프리미엄에서 해금됩니다.
+                      </p>
+                      {onOpenPaymentModal && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenPaymentModal("premium")}
+                          className="pg-btn px-2.5 py-1 text-xs font-kr text-accent-ink border-accent-border bg-surface shrink-0"
+                        >
+                          프리미엄 보기
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -1808,18 +2032,30 @@ export default function SetupScreen({
                 5초간 말을 멈추거나 입력이 없으면 다음 단계로 자동 전환됩니다.
               </p>
 
-              {modeKind === "unlimited" && (!isGuest || isDev) && (
+              {modeKind === "unlimited" && canUseUnlimited && (
                 <p className="font-kr text-xs text-success">
-                  자유 심층 모드: 상단의 [면접 종료 · 리포트]를 누르기 전까지
-                  후속 심층 질문이 계속 이어집니다.
+                  자유 심층 모드(7일 패스): 상단의 [면접 종료 · 리포트]를 누르기
+                  전까지 후속 심층 질문이 계속 이어집니다.
                 </p>
               )}
 
-              {guestModeNotice && isGuest && !isDev && (
-                <p className="font-kr text-xs text-danger-ink flex items-center gap-1.5">
-                  <Lock className="w-3.5 h-3.5" />
-                  자유 심층 모드는 계정 로그인 후 이용할 수 있습니다.
-                </p>
+              {guestModeNotice && !canUseUnlimited && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-accent-border bg-accent-soft px-3 py-2">
+                  <p className="font-kr text-xs text-accent-ink flex items-center gap-1.5">
+                    <Lock className="w-3.5 h-3.5 shrink-0" />
+                    자유 심층(무제한) 모드는 7일 사용권(2,500원) 이용 중일 때만
+                    선택할 수 있습니다.
+                  </p>
+                  {onOpenPaymentModal && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenPaymentModal("seven_day_pass")}
+                      className="pg-btn px-2.5 py-1 text-xs font-kr text-accent-ink border-accent-border bg-surface shrink-0"
+                    >
+                      7일 사용권 보기
+                    </button>
+                  )}
+                </div>
               )}
             </div>
           </div>
@@ -1912,7 +2148,7 @@ export default function SetupScreen({
                 </li>
               </ul>
 
-              <div className="pt-2 space-y-2">
+              <div className="pt-2 space-y-2.5 sm:space-y-2">
                 <label className="flex items-center gap-2.5 text-sm font-semibold text-ink cursor-pointer">
                   <input
                     type="checkbox"
@@ -1923,7 +2159,7 @@ export default function SetupScreen({
                       setAgreedTerms(next);
                       setAgreedMarketing(next);
                     }}
-                    className="w-4 h-4 accent-accent rounded"
+                    className="w-5 h-5 sm:w-4 sm:h-4 accent-accent rounded shrink-0"
                   />
                   전체 약관 및 알림 수신에 동의합니다
                 </label>
@@ -1933,7 +2169,7 @@ export default function SetupScreen({
                     type="checkbox"
                     checked={agreedPrivacy}
                     onChange={(e) => setAgreedPrivacy(e.target.checked)}
-                    className="w-4 h-4 accent-accent rounded"
+                    className="w-5 h-5 sm:w-4 sm:h-4 accent-accent rounded shrink-0"
                   />
                   <span>
                     <strong className="text-danger-ink">[필수]</strong> 개인정보
@@ -1946,7 +2182,7 @@ export default function SetupScreen({
                     type="checkbox"
                     checked={agreedTerms}
                     onChange={(e) => setAgreedTerms(e.target.checked)}
-                    className="w-4 h-4 accent-accent rounded"
+                    className="w-5 h-5 sm:w-4 sm:h-4 accent-accent rounded shrink-0"
                   />
                   <span>
                     <strong className="text-danger-ink">[필수]</strong> passgate
@@ -1959,7 +2195,7 @@ export default function SetupScreen({
                     type="checkbox"
                     checked={agreedMarketing}
                     onChange={(e) => setAgreedMarketing(e.target.checked)}
-                    className="w-4 h-4 accent-accent rounded"
+                    className="w-5 h-5 sm:w-4 sm:h-4 accent-accent rounded shrink-0"
                   />
                   <span>
                     <strong className="text-accent-ink">[선택]</strong> 입시
@@ -1983,7 +2219,7 @@ export default function SetupScreen({
             type="button"
             onClick={() => void start()}
             disabled={!canStart}
-            className="pg-btn-primary w-full sm:w-auto px-7 py-3 text-sm"
+            className="pg-btn-primary w-full sm:w-auto px-7 py-3 text-sm min-h-[48px]"
           >
             {starting ? (
               <>

@@ -12,7 +12,11 @@ import FeedbackScreen from "@/components/passgate/FeedbackScreen";
 import InterviewPrepLoader from "@/components/passgate/InterviewPrepLoader";
 import PaymentModal from "@/components/passgate/PaymentModal";
 import AdminScreen from "@/components/passgate/AdminScreen";
-import { isAdminEmail, PAYMENT_CONFIG } from "@/config/paymentConfig";
+import {
+  isAdminEmail,
+  PAYMENT_CONFIG,
+  type PaymentPlanType,
+} from "@/config/paymentConfig";
 import type {
   AcademicRecords,
   FeedbackSummary,
@@ -21,6 +25,7 @@ import type {
   InterviewMode,
   InterviewQuestion,
   InterviewRunStats,
+  InterviewTone,
   PreselectedSchool,
   SchoolBriefing,
   Turn,
@@ -78,6 +83,7 @@ type EntitlementState = {
   credits: number | null;
   passExpiresAt: number;
   hasActivePass: boolean;
+  hasPremium: boolean;
   dailyPassCount: number;
   dailyPassLimit: number;
   dailyPassRemaining: number;
@@ -87,6 +93,7 @@ const DEFAULT_ENTITLEMENTS: EntitlementState = {
   credits: null,
   passExpiresAt: 0,
   hasActivePass: false,
+  hasPremium: false,
   dailyPassCount: 0,
   dailyPassLimit: PAYMENT_CONFIG.sevenDayPass.dailyLimit,
   dailyPassRemaining: PAYMENT_CONFIG.sevenDayPass.dailyLimit,
@@ -103,12 +110,15 @@ export default function App() {
     useState<EntitlementState>(DEFAULT_ENTITLEMENTS);
   const [creditsLoading, setCreditsLoading] = useState(false);
   const [showPaymentModal, setShowPaymentModal] = useState(false);
+  const [paymentInitialPlan, setPaymentInitialPlan] =
+    useState<PaymentPlanType>("credit_pack");
   const [interviewSessionId, setInterviewSessionId] = useState<string | null>(
     null,
   );
   const [phase, setPhase] = useState<Phase>("lobby");
   const [selectedInterviewer, setSelectedInterviewer] =
     useState<InterviewerId>("warm_mentor");
+  const [interviewTone, setInterviewTone] = useState<InterviewTone>("formal");
   const [preselectedSchool, setPreselectedSchool] =
     useState<PreselectedSchool | null>(null);
   const [level, setLevel] = useState<InterviewLevel>("univ");
@@ -176,11 +186,17 @@ export default function App() {
           ? patch.dailyPassRemaining
           : Math.max(0, nextDailyLimit - nextDailyCount);
 
+      const nextHasPremium =
+        typeof patch.hasPremium === "boolean"
+          ? patch.hasPremium
+          : prev.hasPremium;
+
       return {
         credits:
           typeof patch.credits === "number" ? patch.credits : prev.credits,
         passExpiresAt: nextPassExpiresAt,
         hasActivePass: nextHasActivePass,
+        hasPremium: nextHasPremium,
         dailyPassCount: nextDailyCount,
         dailyPassLimit: nextDailyLimit,
         dailyPassRemaining: nextDailyRemaining,
@@ -200,6 +216,7 @@ export default function App() {
             credits: summary.credits,
             passExpiresAt: summary.passExpiresAt ?? 0,
             hasActivePass: Boolean(summary.hasActivePass),
+            hasPremium: Boolean(summary.hasPremium || profile.hasPremium),
             dailyPassCount: summary.dailyPassCount ?? 0,
             dailyPassLimit:
               summary.dailyPassLimit ?? PAYMENT_CONFIG.sevenDayPass.dailyLimit,
@@ -213,6 +230,7 @@ export default function App() {
             credits: profile.credits,
             passExpiresAt: profile.passExpiresAt ?? 0,
             hasActivePass: activePass,
+            hasPremium: Boolean(profile.hasPremium),
             dailyPassCount: 0,
             dailyPassLimit: PAYMENT_CONFIG.sevenDayPass.dailyLimit,
             dailyPassRemaining: PAYMENT_CONFIG.sevenDayPass.dailyLimit,
@@ -327,6 +345,13 @@ export default function App() {
     return entitlements.credits === null || entitlements.credits > 0;
   }, [firebaseUser, entitlements]);
 
+  const openPaymentModal = useCallback((preferredPlan?: PaymentPlanType) => {
+    if (preferredPlan) {
+      setPaymentInitialPlan(preferredPlan);
+    }
+    setShowPaymentModal(true);
+  }, []);
+
   const startInterview = useCallback(
     async (
       lvl: InterviewLevel,
@@ -337,16 +362,38 @@ export default function App() {
       schoolLocation = "",
       preloadedBriefing: SchoolBriefing | null = null,
       records: AcademicRecords | null = academicRecords,
+      tone: InterviewTone = interviewTone,
     ): Promise<boolean> => {
+      const activePass =
+        entitlements.hasActivePass || entitlements.passExpiresAt > Date.now();
+
+      if (mode.kind === "unlimited" && !activePass) {
+        openPaymentModal("seven_day_pass");
+        return false;
+      }
+
       if (!hasAvailableInterviewQuota) {
-        setShowPaymentModal(true);
+        openPaymentModal("credit_pack");
         return false;
       }
 
       const safeMode: InterviewMode =
-        mode.kind === "unlimited" && user?.isGuest
+        mode.kind === "unlimited" && !activePass
           ? { kind: "count", count: 7 }
-          : mode;
+          : mode.kind === "timed" && !entitlements.hasPremium
+            ? { kind: "timed", minutes: 5 }
+            : mode.kind === "timed"
+              ? {
+                  kind: "timed",
+                  minutes: Math.max(1, Math.min(60, Math.round(mode.minutes))),
+                }
+              : mode;
+      const effectiveInterviewer: InterviewerId =
+        (selectedInterviewer === "strict_officer" ||
+          selectedInterviewer === "pressure_prof") &&
+        !entitlements.hasPremium
+          ? "warm_mentor"
+          : selectedInterviewer;
       const cleanSchool = schoolName.trim();
       setLevel(lvl);
       setTargetSchool(cleanSchool);
@@ -354,6 +401,7 @@ export default function App() {
       setAcademicRecords(records);
       setUseMic(mic);
       setInterviewMode(safeMode);
+      setInterviewTone(tone);
       setActiveResume(resume);
       setInterviewSessionId(null);
       resetVoiceCache();
@@ -381,12 +429,15 @@ export default function App() {
           resume,
           initialCount,
           [],
-          selectedInterviewer,
+          effectiveInterviewer,
           [],
           cleanSchool,
           briefing,
           records,
           null,
+          safeMode.kind,
+          safeMode.kind === "timed" ? safeMode.minutes : undefined,
+          tone,
         );
 
         setInterviewSessionId(result.interviewSessionId ?? null);
@@ -399,6 +450,9 @@ export default function App() {
             : {}),
           ...(typeof result.hasActivePass === "boolean"
             ? { hasActivePass: result.hasActivePass }
+            : {}),
+          ...(typeof result.hasPremium === "boolean"
+            ? { hasPremium: result.hasPremium }
             : {}),
           ...(typeof result.dailyPassCount === "number"
             ? { dailyPassCount: result.dailyPassCount }
@@ -418,9 +472,12 @@ export default function App() {
         if (
           err instanceof AiRequestError &&
           (err.status === 402 ||
+            err.status === 403 ||
             err.status === 429 ||
             err.code === "INSUFFICIENT_CREDITS" ||
             err.code === "DAILY_PASS_LIMIT_REACHED" ||
+            err.code === "PASS_REQUIRED_FOR_UNLIMITED" ||
+            err.code === "PREMIUM_REQUIRED_FOR_TIMED_CUSTOM" ||
             err.status === 401 ||
             err.code === "AUTH_REQUIRED")
         ) {
@@ -436,6 +493,9 @@ export default function App() {
             ...(typeof err.hasActivePass === "boolean"
               ? { hasActivePass: err.hasActivePass }
               : {}),
+            ...(typeof err.hasPremium === "boolean"
+              ? { hasPremium: err.hasPremium }
+              : {}),
             ...(typeof err.dailyPassCount === "number"
               ? { dailyPassCount: err.dailyPassCount }
               : {}),
@@ -447,7 +507,13 @@ export default function App() {
               : {}),
           });
           setPhase("setup");
-          setShowPaymentModal(true);
+          openPaymentModal(
+            err.code === "PASS_REQUIRED_FOR_UNLIMITED"
+              ? "seven_day_pass"
+              : err.code === "PREMIUM_REQUIRED_FOR_TIMED_CUSTOM"
+                ? "premium"
+                : "credit_pack",
+          );
           return false;
         }
         console.warn("Failed to start interview:", err);
@@ -456,10 +522,14 @@ export default function App() {
       }
     },
     [
+      entitlements.hasActivePass,
+      entitlements.passExpiresAt,
+      entitlements.hasPremium,
       hasAvailableInterviewQuota,
-      user?.isGuest,
+      openPaymentModal,
       selectedInterviewer,
       academicRecords,
+      interviewTone,
       preselectedSchool,
       applyEntitlementSnapshot,
     ],
@@ -542,7 +612,6 @@ export default function App() {
   const isAdminUser = Boolean(
     firebaseUser?.emailVerified && isAdminEmail(firebaseEmail),
   );
-  const openPaymentModal = useCallback(() => setShowPaymentModal(true), []);
 
   let screen: React.ReactNode;
   if (authState === "checking") {
@@ -591,6 +660,7 @@ export default function App() {
         key={runKey}
         level={level}
         interviewerId={selectedInterviewer}
+        interviewTone={interviewTone}
         targetSchool={targetSchool}
         schoolBriefing={schoolBriefing}
         academicRecords={academicRecords}
@@ -602,6 +672,7 @@ export default function App() {
         credits={entitlements.credits}
         passExpiresAt={entitlements.passExpiresAt}
         hasActivePass={entitlements.hasActivePass}
+        hasPremium={entitlements.hasPremium}
         dailyPassCount={entitlements.dailyPassCount}
         dailyPassLimit={entitlements.dailyPassLimit}
         dailyPassRemaining={entitlements.dailyPassRemaining}
@@ -624,6 +695,7 @@ export default function App() {
         credits={entitlements.credits}
         passExpiresAt={entitlements.passExpiresAt}
         hasActivePass={entitlements.hasActivePass}
+        hasPremium={entitlements.hasPremium}
         dailyPassCount={entitlements.dailyPassCount}
         dailyPassLimit={entitlements.dailyPassLimit}
         dailyPassRemaining={entitlements.dailyPassRemaining}
@@ -649,6 +721,7 @@ export default function App() {
         credits={entitlements.credits}
         passExpiresAt={entitlements.passExpiresAt}
         hasActivePass={entitlements.hasActivePass}
+        hasPremium={entitlements.hasPremium}
         dailyPassCount={entitlements.dailyPassCount}
         dailyPassLimit={entitlements.dailyPassLimit}
         dailyPassRemaining={entitlements.dailyPassRemaining}
@@ -657,6 +730,8 @@ export default function App() {
         onOpenPaymentModal={openPaymentModal}
         selectedInterviewer={selectedInterviewer}
         onChangeInterviewer={setSelectedInterviewer}
+        selectedTone={interviewTone}
+        onChangeTone={setInterviewTone}
         initialSchool={preselectedSchool}
         initialAcademicRecords={academicRecords}
         onAcademicRecordsChange={setAcademicRecords}
@@ -676,6 +751,7 @@ export default function App() {
         credits={entitlements.credits}
         passExpiresAt={entitlements.passExpiresAt}
         hasActivePass={entitlements.hasActivePass}
+        hasPremium={entitlements.hasPremium}
         dailyPassCount={entitlements.dailyPassCount}
         dailyPassLimit={entitlements.dailyPassLimit}
         dailyPassRemaining={entitlements.dailyPassRemaining}
@@ -700,9 +776,11 @@ export default function App() {
       {screen}
       <PaymentModal
         open={showPaymentModal}
+        initialPlan={paymentInitialPlan}
         credits={entitlements.credits}
         passExpiresAt={entitlements.passExpiresAt}
         hasActivePass={entitlements.hasActivePass}
+        hasPremium={entitlements.hasPremium}
         dailyPassRemaining={entitlements.dailyPassRemaining}
         dailyPassLimit={entitlements.dailyPassLimit}
         isGoogleSignedIn={isGoogleSignedIn}

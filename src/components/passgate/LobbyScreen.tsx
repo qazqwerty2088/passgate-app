@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { type CSSProperties, useEffect, useMemo, useState } from "react";
 import {
   ArrowRight,
   Check,
@@ -10,12 +10,14 @@ import {
   History,
   LineChart as LineChartIcon,
   Loader2,
+  Lock,
   LogOut,
   Mail,
   MapPin,
   School,
   Search,
 } from "lucide-react";
+import type { PaymentPlanType } from "@/config/paymentConfig";
 import type {
   InterviewerId,
   InterviewHistoryEntry,
@@ -83,13 +85,14 @@ type Props = {
   credits?: number | null;
   passExpiresAt?: number | null;
   hasActivePass?: boolean;
+  hasPremium?: boolean;
   dailyPassCount?: number | null;
   dailyPassLimit?: number | null;
   dailyPassRemaining?: number | null;
   creditsLoading?: boolean;
   isAdminUser?: boolean;
   onOpenAdmin?: () => void;
-  onOpenPaymentModal?: () => void;
+  onOpenPaymentModal?: ((plan?: PaymentPlanType) => void) | undefined;
   selectedInterviewer: InterviewerId;
   initialSection?: DashboardSection;
   onSelectInterviewer: (id: InterviewerId) => void;
@@ -201,7 +204,7 @@ const FAQ_ITEMS: FaqItem[] = [
     categoryLabel: "계정 · 이용권",
     question: "잔여 횟수가 0회가 되었을 때는 어떻게 추가 이용할 수 있나요?",
     answer:
-      "잔여 횟수가 0회이고 유효한 7일 사용권도 없을 때 상단 배지 또는 ‘면접 시작’ 버튼을 누르면 ‘825원 결제하고 3회 추가 이용하기(3회 이용권)’ 또는 ‘2,500원 7일 사용권(하루 최대 10회)’ 안내창이 열립니다. 계좌이체 입금 완료 신청 후 관리자 승인이 완료되면 즉시 반영됩니다.",
+      "잔여 횟수가 0회이고 유효한 7일 사용권도 없을 때 상단 배지 또는 ‘면접 시작’ 버튼을 누르면 ‘825원 결제하고 3회 추가 이용하기(3회 이용권)’ 또는 ‘2,500원 7일 사용권(자유 심층 무제한 모드 해금 · 하루 최대 10회)’ 안내창이 열립니다. 또한 ‘200원 프리미엄 기능’을 추가하면 고급 면접관, 시간 제한 면접 시간 선택(미가입 시 최대 5분), AI 웹검색 재학습, 영역별 성장 그래프, 문항별 직접 고쳐 쓰기 진단도 이용할 수 있습니다.",
   },
   {
     id: "faq-acc-privacy",
@@ -237,6 +240,7 @@ export default function LobbyScreen({
   credits = null,
   passExpiresAt = null,
   hasActivePass = false,
+  hasPremium = false,
   dailyPassCount = null,
   dailyPassLimit = null,
   dailyPassRemaining = null,
@@ -420,6 +424,13 @@ export default function LobbyScreen({
     self?.bestOverallScore ?? 0,
     localBestScore,
   );
+  const interviewMilestone =
+    [5, 10, 20, 30, 50].find((step) => interviewsCompleted < step) ??
+    Math.ceil((interviewsCompleted + 1) / 10) * 10;
+  const interviewProgressPct = Math.min(
+    100,
+    Math.round((interviewsCompleted / interviewMilestone) * 100),
+  );
 
   const handleDeleteHistory = (entryId: string) => {
     const nextLocal = deleteLocalHistoryEntry(username, isGuest, entryId);
@@ -439,7 +450,7 @@ export default function LobbyScreen({
     <div className="min-h-screen flex flex-col bg-canvas">
       {/* Top Bar */}
       <header className="border-b border-border bg-header backdrop-blur sticky top-0 z-20">
-        <div className="max-w-6xl mx-auto px-6 h-16 flex items-center justify-between gap-6">
+        <div className="max-w-6xl mx-auto px-3.5 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-5">
           <a
             href="#overview"
             onClick={(e) => {
@@ -452,7 +463,7 @@ export default function LobbyScreen({
           </a>
 
           <nav
-            className="hidden md:flex items-center gap-5 text-sm font-kr font-medium text-ink-muted"
+            className="hidden lg:flex items-center gap-5 text-sm font-kr font-medium text-ink-muted"
             aria-label="주 메뉴"
           >
             {(
@@ -479,29 +490,31 @@ export default function LobbyScreen({
             ))}
           </nav>
 
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
             <CreditStatusBadge
               credits={credits}
               passExpiresAt={passExpiresAt}
               hasActivePass={hasActivePass}
+              hasPremium={hasPremium}
               dailyPassCount={dailyPassCount}
               dailyPassLimit={dailyPassLimit}
               dailyPassRemaining={dailyPassRemaining}
               loading={creditsLoading}
-              onClick={onOpenPaymentModal}
+              onClick={() => onOpenPaymentModal?.()}
             />
             {isAdminUser && onOpenAdmin && (
               <button
                 type="button"
                 onClick={onOpenAdmin}
-                className="pg-btn px-2.5 py-1.5 text-xs font-kr text-accent-ink border-accent-border bg-accent-soft whitespace-nowrap shrink-0"
+                className="pg-btn px-2 sm:px-2.5 py-1.5 text-xs font-kr text-accent-ink border-accent-border bg-accent-soft whitespace-nowrap shrink-0 min-h-[38px] sm:min-h-0"
               >
-                관리자 (/admin)
+                <span className="hidden sm:inline">관리자 (/admin)</span>
+                <span className="sm:hidden">관리자</span>
               </button>
             )}
             <ThemeToggleButton compact />
             <SettingsHeaderButton compact />
-            <span className="hidden sm:inline text-xs font-kr text-ink-subtle whitespace-nowrap">
+            <span className="hidden xl:inline text-xs font-kr text-ink-subtle whitespace-nowrap">
               {isGuest ? "게스트" : effectiveUsername}
               {isDev ? " · 관리자" : ""}
             </span>
@@ -522,14 +535,14 @@ export default function LobbyScreen({
                 }
                 onGoSetup();
               }}
-              className="pg-btn-primary px-4 py-2 text-xs whitespace-nowrap shrink-0"
+              className="pg-btn-primary px-3 sm:px-4 py-2 text-xs whitespace-nowrap shrink-0 min-h-[38px] sm:min-h-0"
             >
               면접 시작
             </button>
             <button
               type="button"
               onClick={onSignOut}
-              className="pg-btn p-2 text-ink-subtle hover:text-ink shrink-0"
+              className="pg-btn p-2 text-ink-subtle hover:text-ink shrink-0 min-w-[38px] min-h-[38px] sm:min-w-0 sm:min-h-0"
               title={isGuest ? "나가기" : "로그아웃"}
               aria-label={isGuest ? "나가기" : "로그아웃"}
             >
@@ -538,8 +551,8 @@ export default function LobbyScreen({
           </div>
         </div>
 
-        {/* Mobile sub-navigation */}
-        <div className="md:hidden border-t border-border px-6 py-2 flex items-center gap-5 text-xs font-kr overflow-x-auto">
+        {/* Mobile & Tablet sub-navigation */}
+        <div className="lg:hidden border-t border-border px-3.5 sm:px-6 py-1 flex items-center gap-2 sm:gap-4 text-xs font-kr overflow-x-auto scrollbar-none">
           {(
             [
               ["overview", "홈"],
@@ -554,10 +567,10 @@ export default function LobbyScreen({
               key={id}
               type="button"
               onClick={() => setSection(id)}
-              className={`whitespace-nowrap shrink-0 py-1 font-medium ${
+              className={`whitespace-nowrap shrink-0 px-2 py-1.5 min-h-[36px] flex items-center font-medium border-b-2 transition-colors ${
                 section === id
-                  ? "text-accent-ink font-semibold"
-                  : "text-ink-subtle"
+                  ? "border-accent text-accent-ink font-semibold"
+                  : "border-transparent text-ink-subtle hover:text-ink"
               }`}
             >
               {label}
@@ -566,22 +579,22 @@ export default function LobbyScreen({
         </div>
       </header>
 
-      <main className="flex-1 max-w-6xl w-full mx-auto px-6 py-10 sm:py-14 space-y-14">
+      <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-12 pb-24 sm:pb-14 space-y-10 sm:space-y-14">
         {section === "overview" && (
           <>
             {/* Editorial Split Hero */}
-            <section className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-start">
-              <div className="lg:col-span-7 space-y-7 pt-1">
-                <div className="space-y-4">
+            <section className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start">
+              <div className="lg:col-span-7 space-y-6 sm:space-y-7 pt-1">
+                <div className="space-y-3 sm:space-y-4">
                   <p className="font-kr text-xs font-semibold tracking-wide text-accent-ink">
                     고입 · 대입 실전 면접 연습
                   </p>
-                  <h1 className="font-display text-3xl sm:text-[2.5rem] font-bold tracking-tight text-ink leading-[1.24] text-balance">
+                  <h1 className="font-display text-2xl sm:text-[2.5rem] font-bold tracking-tight text-ink leading-[1.24] text-balance">
                     목표 학교 기준에 맞춘
                     <br />
                     고입·대입 모의면접
                   </h1>
-                  <p className="font-kr text-[15px] text-ink-muted leading-relaxed max-w-lg">
+                  <p className="font-kr text-sm sm:text-[15px] text-ink-muted leading-relaxed max-w-lg">
                     전국 고등학교·대학교의 교육과정과 내 학생부, 자기소개서를
                     바탕으로 질문합니다. 뻔한 표현을 쓰거나 활동만 나열하면 실제
                     면접처럼 짧은 꼬리질문이 바로 이어집니다.
@@ -610,7 +623,7 @@ export default function LobbyScreen({
                         }
                         onGoSetup();
                       }}
-                      className="pg-btn-primary px-6 py-3 text-sm"
+                      className="pg-btn-primary w-full sm:w-auto px-6 py-3 text-sm min-h-[48px] sm:min-h-0"
                     >
                       면접 시작하기
                       <ArrowRight className="w-4 h-4" />
@@ -618,28 +631,28 @@ export default function LobbyScreen({
                     <button
                       type="button"
                       onClick={() => setSection("types")}
-                      className="pg-btn px-4 py-3 text-sm"
+                      className="pg-btn flex-1 sm:flex-initial px-4 py-3 text-xs sm:text-sm min-h-[44px] sm:min-h-0 whitespace-nowrap"
                     >
-                      <School className="w-4 h-4 text-accent-ink" />
+                      <School className="w-4 h-4 text-accent-ink shrink-0" />
                       학교 종류 보기
                     </button>
                     <button
                       type="button"
                       onClick={() => setSection("schools")}
-                      className="pg-btn px-4 py-3 text-sm"
+                      className="pg-btn flex-1 sm:flex-initial px-4 py-3 text-xs sm:text-sm min-h-[44px] sm:min-h-0 whitespace-nowrap"
                     >
-                      <Search className="w-4 h-4 text-ink-muted" />
+                      <Search className="w-4 h-4 text-ink-muted shrink-0" />
                       전국 학교 검색
                     </button>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2.5">
+                  <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
                     <button
                       type="button"
                       onClick={() => setSection("history")}
-                      className="pg-btn px-4 py-2 text-xs font-kr"
+                      className="pg-btn flex-1 sm:flex-initial px-3.5 sm:px-4 py-2 text-xs font-kr min-h-[40px] sm:min-h-0 whitespace-nowrap"
                     >
-                      <History className="w-3.5 h-3.5 text-ink-muted" />
+                      <History className="w-3.5 h-3.5 text-ink-muted shrink-0" />
                       이전 면접 기록
                       {historyEntries.length > 0 && (
                         <span className="font-mono-num text-accent-ink font-bold">
@@ -650,21 +663,21 @@ export default function LobbyScreen({
                     <button
                       type="button"
                       onClick={() => setSection("growth")}
-                      className="pg-btn px-4 py-2 text-xs font-kr"
+                      className="pg-btn flex-1 sm:flex-initial px-3.5 sm:px-4 py-2 text-xs font-kr min-h-[40px] sm:min-h-0 whitespace-nowrap"
                     >
-                      <LineChartIcon className="w-3.5 h-3.5 text-accent-ink" />
+                      <LineChartIcon className="w-3.5 h-3.5 text-accent-ink shrink-0" />
                       내 성장 그래프 보기
                     </button>
                   </div>
                 </div>
 
                 {/* Inline numeric summary without boxed cards */}
-                <dl className="pt-6 border-t border-border grid grid-cols-3 gap-6 max-w-md">
+                <dl className="pt-5 sm:pt-6 border-t border-border grid grid-cols-3 gap-3 sm:gap-6 max-w-md">
                   <div>
                     <dt className="font-kr text-xs text-ink-subtle">
                       완료 면접
                     </dt>
-                    <dd className="font-mono-num text-xl font-bold text-ink mt-1">
+                    <dd className="font-mono-num text-lg sm:text-xl font-bold text-ink mt-1">
                       {interviewsCompleted > 0
                         ? `${interviewsCompleted}회`
                         : "0회"}
@@ -674,7 +687,7 @@ export default function LobbyScreen({
                     <dt className="font-kr text-xs text-ink-subtle">
                       누적 문항
                     </dt>
-                    <dd className="font-mono-num text-xl font-bold text-ink mt-1">
+                    <dd className="font-mono-num text-lg sm:text-xl font-bold text-ink mt-1">
                       {totalQuestions > 0 ? `${totalQuestions}개` : "0개"}
                     </dd>
                   </div>
@@ -682,11 +695,46 @@ export default function LobbyScreen({
                     <dt className="font-kr text-xs text-ink-subtle">
                       최고 점수
                     </dt>
-                    <dd className="font-mono-num text-xl font-bold text-ink mt-1">
+                    <dd className="font-mono-num text-lg sm:text-xl font-bold text-ink mt-1">
                       {bestOverallScore > 0 ? `${bestOverallScore}점` : "—"}
                     </dd>
                   </div>
                 </dl>
+
+                {/* Completed mock interview progress bar */}
+                <div className="max-w-md space-y-1.5">
+                  <div className="flex items-center justify-between gap-2 text-xs font-kr">
+                    <span className="font-medium text-ink-muted">
+                      모의면접 완료 진행률
+                    </span>
+                    <span className="font-mono-num tabular-nums text-ink font-semibold">
+                      {interviewsCompleted} / {interviewMilestone}회
+                      <span className="text-ink-subtle font-normal ml-1.5">
+                        ({interviewProgressPct}%)
+                      </span>
+                    </span>
+                  </div>
+                  <div
+                    role="progressbar"
+                    aria-label="완료한 모의면접 진행률"
+                    aria-valuenow={interviewsCompleted}
+                    aria-valuemin={0}
+                    aria-valuemax={interviewMilestone}
+                    aria-valuetext={`총 ${interviewsCompleted}회 완료 (목표 ${interviewMilestone}회 중 ${interviewProgressPct}%)`}
+                    className="h-2 w-full rounded-full bg-surface-muted border border-border overflow-hidden"
+                  >
+                    <div
+                      data-testid="completed-interviews-progress-fill"
+                      className="h-full rounded-full bg-accent transition-all duration-700 ease-out animate-pulse motion-reduce:animate-none motion-reduce:transition-none"
+                      style={{ width: `${interviewProgressPct}%` }}
+                    />
+                  </div>
+                  <p className="font-kr text-[11px] text-ink-subtle">
+                    {interviewsCompleted === 0
+                      ? `첫 모의면접을 완료해 ${interviewMilestone}회 연습 목표를 시작해 보세요.`
+                      : `총 ${interviewsCompleted}회 완료 · 다음 목표 ${interviewMilestone}회까지 ${Math.max(0, interviewMilestone - interviewsCompleted)}회 남음`}
+                  </p>
+                </div>
               </div>
 
               {/* Clean Interviewer Style List */}
@@ -701,43 +749,66 @@ export default function LobbyScreen({
                 </div>
 
                 {INTERVIEWER_CATALOG.map((iv) => {
-                  const active = selectedInterviewer === iv.id;
+                  const requiresPremium =
+                    iv.id !== "warm_mentor" && !hasPremium;
+                  const active =
+                    selectedInterviewer === iv.id && !requiresPremium;
                   return (
                     <button
                       key={iv.id}
                       type="button"
-                      onClick={() => onSelectInterviewer(iv.id)}
-                      className={`w-full text-left px-5 py-4 transition-colors flex items-start justify-between gap-4 ${
+                      onClick={() => {
+                        if (requiresPremium) {
+                          onOpenPaymentModal?.("premium");
+                          return;
+                        }
+                        onSelectInterviewer(iv.id);
+                      }}
+                      className={`w-full text-left px-4 sm:px-5 py-3.5 sm:py-4 transition-colors flex items-start justify-between gap-3 sm:gap-4 min-h-[56px] ${
                         active
                           ? "bg-accent-soft"
-                          : "bg-surface hover:bg-surface-hover"
+                          : requiresPremium
+                            ? "bg-surface/80 hover:bg-surface-hover"
+                            : "bg-surface hover:bg-surface-hover"
                       }`}
                     >
                       <div className="space-y-1 min-w-0">
-                        <div className="flex items-center gap-2 font-kr">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-kr">
                           <span className="text-sm font-bold text-ink">
                             {iv.roleTitle}
                           </span>
                           <span className="text-xs text-ink-subtle">
                             · {iv.badge}
                           </span>
+                          {requiresPremium && (
+                            <span className="inline-flex items-center gap-1 rounded border border-accent-border bg-accent-soft px-1.5 py-0.5 text-[11px] font-semibold text-accent-ink">
+                              프리미엄 · 200원
+                            </span>
+                          )}
                         </div>
                         <p className="font-kr text-xs text-ink-muted leading-relaxed">
                           {iv.description}
                         </p>
                       </div>
-                      <span
-                        aria-hidden="true"
-                        className={`w-4 h-4 rounded-full border shrink-0 mt-1 flex items-center justify-center ${
-                          active
-                            ? "border-accent bg-accent"
-                            : "border-border-strong"
-                        }`}
-                      >
-                        {active && (
-                          <span className="w-1.5 h-1.5 rounded-full bg-white" />
-                        )}
-                      </span>
+                      {requiresPremium ? (
+                        <Lock
+                          aria-hidden="true"
+                          className="w-4 h-4 text-ink-placeholder shrink-0 mt-1"
+                        />
+                      ) : (
+                        <span
+                          aria-hidden="true"
+                          className={`w-4 h-4 rounded-full border shrink-0 mt-1 flex items-center justify-center ${
+                            active
+                              ? "border-accent bg-accent"
+                              : "border-border-strong"
+                          }`}
+                        >
+                          {active && (
+                            <span className="w-1.5 h-1.5 rounded-full bg-white" />
+                          )}
+                        </span>
+                      )}
                     </button>
                   );
                 })}
@@ -771,8 +842,12 @@ export default function LobbyScreen({
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-8 pt-2">
-                {EVALUATION_CRITERIA.map((item) => (
-                  <div key={item.index} className="space-y-2">
+                {EVALUATION_CRITERIA.map((item, idx) => (
+                  <div
+                    key={item.index}
+                    style={{ "--pg-stagger": idx } as CSSProperties}
+                    className="pg-scroll-item space-y-2"
+                  >
                     <span className="font-mono-num text-xs font-semibold text-accent-ink">
                       {item.index}
                     </span>
@@ -804,9 +879,12 @@ export default function LobbyScreen({
                 </p>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                <div className="rounded-xl border border-border bg-surface p-6 space-y-3">
-                  <div className="flex items-baseline justify-between gap-2 pb-3 border-b border-border">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6">
+                <div
+                  style={{ "--pg-stagger": 0 } as CSSProperties}
+                  className="pg-scroll-item rounded-xl border border-border bg-surface p-4 sm:p-6 space-y-3"
+                >
+                  <div className="flex flex-wrap items-baseline justify-between gap-2 pb-3 border-b border-border">
                     <h3 className="font-kr text-base font-bold text-ink">
                       고등학교 입학 면접
                     </h3>
@@ -833,8 +911,11 @@ export default function LobbyScreen({
                   </ul>
                 </div>
 
-                <div className="rounded-xl border border-border bg-surface p-6 space-y-3">
-                  <div className="flex items-baseline justify-between gap-2 pb-3 border-b border-border">
+                <div
+                  style={{ "--pg-stagger": 1 } as CSSProperties}
+                  className="pg-scroll-item rounded-xl border border-border bg-surface p-4 sm:p-6 space-y-3"
+                >
+                  <div className="flex flex-wrap items-baseline justify-between gap-2 pb-3 border-b border-border">
                     <h3 className="font-kr text-base font-bold text-ink">
                       대학교 입학 면접
                     </h3>
@@ -918,46 +999,103 @@ export default function LobbyScreen({
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                <div className="rounded-xl border border-border bg-surface p-5 space-y-2">
-                  <span className="font-mono-num text-xs font-semibold text-accent-ink">
-                    STEP 01
-                  </span>
-                  <h3 className="font-kr text-sm font-bold text-ink">
-                    실존 학교 선택 및 원서 입력
-                  </h3>
-                  <p className="font-kr text-xs text-ink-muted leading-relaxed">
-                    교육부 등록 고등학교와 전국 대학교 중 지원 학교를 고르고,
-                    학업 성취도 표·생활기록부·자기소개서를 적습니다. 자소서는
-                    질문 생성 직후 바로 지워집니다.
-                  </p>
+                <div
+                  style={{ "--pg-stagger": 0 } as CSSProperties}
+                  className="pg-scroll-item rounded-xl border border-border bg-surface p-5 flex flex-col justify-between gap-4"
+                >
+                  <div className="space-y-2">
+                    <span className="font-mono-num text-xs font-semibold text-accent-ink">
+                      STEP 01
+                    </span>
+                    <h3 className="font-kr text-sm font-bold text-ink">
+                      실존 학교 선택 및 원서 입력
+                    </h3>
+                    <p className="font-kr text-xs text-ink-muted leading-relaxed">
+                      교육부 등록 고등학교와 전국 대학교 중 지원 학교를 고르고,
+                      학업 성취도 표·생활기록부·자기소개서를 적습니다. 자소서는
+                      질문 생성 직후 바로 지워집니다.
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-border bg-surface-muted px-3 py-2 flex items-center justify-between gap-2">
+                    <span className="font-kr text-[11px] font-medium text-ink-muted whitespace-nowrap">
+                      전남외고 검색
+                    </span>
+                    <span className="rounded border border-accent-border bg-accent-soft px-2 py-0.5 font-kr text-[11px] font-semibold text-accent-ink whitespace-nowrap animate-pg-tut-float">
+                      특목고 자동 매칭
+                    </span>
+                  </div>
                 </div>
 
-                <div className="rounded-xl border border-border bg-surface p-5 space-y-2">
-                  <span className="font-mono-num text-xs font-semibold text-accent-ink">
-                    STEP 02
-                  </span>
-                  <h3 className="font-kr text-sm font-bold text-ink">
-                    시간 무제한 답변과 5초 멈춤 감지
-                  </h3>
-                  <p className="font-kr text-xs text-ink-muted leading-relaxed">
-                    말하거나 타자를 이어가는 동안은 답변 시간을 제한하지
-                    않습니다. 반면 5초 동안 침묵하거나 의미 없는 말만 반복하면
-                    화면 가장자리가 붉어지며 다음 질문으로 넘어갑니다.
-                  </p>
+                <div
+                  style={{ "--pg-stagger": 1 } as CSSProperties}
+                  className="pg-scroll-item rounded-xl border border-border bg-surface p-5 flex flex-col justify-between gap-4"
+                >
+                  <div className="space-y-2">
+                    <span className="font-mono-num text-xs font-semibold text-accent-ink">
+                      STEP 02
+                    </span>
+                    <h3 className="font-kr text-sm font-bold text-ink">
+                      시간 무제한 답변과 5초 멈춤 감지
+                    </h3>
+                    <p className="font-kr text-xs text-ink-muted leading-relaxed">
+                      말하거나 타자를 이어가는 동안은 답변 시간을 제한하지
+                      않습니다. 반면 5초 동안 침묵하거나 의미 없는 말만 반복하면
+                      화면 가장자리가 붉어지며 다음 질문으로 넘어갑니다.
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-border bg-surface-muted px-3 py-2 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 font-kr text-[11px] font-semibold text-ink">
+                        <span className="flex items-end gap-0.5 h-3">
+                          <span className="w-1 h-3 rounded-sm bg-accent animate-pg-wave-1" />
+                          <span className="w-1 h-3 rounded-sm bg-accent animate-pg-wave-2" />
+                          <span className="w-1 h-3 rounded-sm bg-accent animate-pg-wave-3" />
+                        </span>
+                        음성 파형 반응 중
+                      </span>
+                      <span className="font-mono-num text-[11px] font-semibold text-danger-ink">
+                        멈춤 5s
+                      </span>
+                    </div>
+                    <div className="h-1.5 rounded-sm bg-border overflow-hidden">
+                      <div className="h-full w-full bg-danger/70 animate-pg-tut-sweep" />
+                    </div>
+                  </div>
                 </div>
 
-                <div className="rounded-xl border border-border bg-surface p-5 space-y-2">
-                  <span className="font-mono-num text-xs font-semibold text-accent-ink">
-                    STEP 03
-                  </span>
-                  <h3 className="font-kr text-sm font-bold text-ink">
-                    꼬리질문과 문항별 재작성 리포트
-                  </h3>
-                  <p className="font-kr text-xs text-ink-muted leading-relaxed">
-                    뻔한 미사여구나 단순 활동 나열에는 짧은 꼬리질문이 바로
-                    이어집니다. 연습이 끝나면 출제 의도와 고쳐 말하기 예시를
-                    문항별로 정리해 줍니다.
-                  </p>
+                <div
+                  style={{ "--pg-stagger": 2 } as CSSProperties}
+                  className="pg-scroll-item rounded-xl border border-border bg-surface p-5 flex flex-col justify-between gap-4"
+                >
+                  <div className="space-y-2">
+                    <span className="font-mono-num text-xs font-semibold text-accent-ink">
+                      STEP 03
+                    </span>
+                    <h3 className="font-kr text-sm font-bold text-ink">
+                      꼬리질문과 문항별 재작성 리포트
+                    </h3>
+                    <p className="font-kr text-xs text-ink-muted leading-relaxed">
+                      뻔한 미사여구나 단순 활동 나열에는 짧은 꼬리질문이 바로
+                      이어집니다. 연습이 끝나면 출제 의도와 고쳐 말하기 예시를
+                      문항별로 정리해 줍니다.
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-border bg-surface-muted px-3 py-2 space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px] font-kr text-ink-muted">
+                      <span className="font-semibold text-accent-ink">
+                        꼬리질문 검증
+                      </span>
+                      <span>모범 재작성</span>
+                    </div>
+                    <div className="grid grid-cols-12 gap-1.5 items-center">
+                      <div className="col-span-5 h-1.5 rounded-sm bg-accent/25 overflow-hidden">
+                        <div className="h-full w-full bg-accent animate-pg-tut-sweep" />
+                      </div>
+                      <div className="col-span-7 h-1.5 rounded-sm bg-border overflow-hidden">
+                        <div className="h-full w-full bg-ink-muted/70 animate-pg-tut-sweep-delay" />
+                      </div>
+                    </div>
+                  </div>
                 </div>
               </div>
             </section>
@@ -983,7 +1121,7 @@ export default function LobbyScreen({
                   </div>
                 </div>
 
-                <div className="inline-flex items-center gap-1 p-1 bg-surface-muted rounded-lg shrink-0 self-start sm:self-auto">
+                <div className="flex sm:inline-flex items-center gap-1 p-1 bg-surface-muted rounded-lg shrink-0 w-full sm:w-auto overflow-x-auto scrollbar-none">
                   {(
                     [
                       { id: "all", label: "전체" },
@@ -995,7 +1133,7 @@ export default function LobbyScreen({
                       key={tab.id}
                       type="button"
                       onClick={() => setFaqCategory(tab.id)}
-                      className={`px-3 py-1 text-xs font-kr font-medium rounded-md transition-colors whitespace-nowrap ${
+                      className={`flex-1 sm:flex-initial px-3 py-1.5 sm:py-1 text-xs font-kr font-medium rounded-md transition-colors whitespace-nowrap min-h-[36px] sm:min-h-0 ${
                         faqCategory === tab.id
                           ? "bg-surface text-ink shadow-sm font-semibold"
                           : "text-ink-subtle hover:text-ink"
@@ -1007,7 +1145,10 @@ export default function LobbyScreen({
                 </div>
               </div>
 
-              <div className="divide-y divide-border rounded-xl border border-border bg-surface overflow-hidden">
+              <div
+                style={{ "--pg-stagger": 0 } as CSSProperties}
+                className="pg-scroll-item divide-y divide-border rounded-xl border border-border bg-surface overflow-hidden"
+              >
                 {FAQ_ITEMS.filter(
                   (item) =>
                     faqCategory === "all" || item.category === faqCategory,
@@ -1019,7 +1160,7 @@ export default function LobbyScreen({
                         type="button"
                         aria-expanded={isOpen}
                         onClick={() => setOpenFaqId(isOpen ? null : item.id)}
-                        className="w-full px-5 py-4 text-left flex items-center justify-between gap-4 hover:bg-surface-hover transition-colors"
+                        className="w-full px-4 sm:px-5 py-4 text-left flex items-center justify-between gap-3 sm:gap-4 hover:bg-surface-hover transition-colors min-h-[52px]"
                       >
                         <div className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-3 min-w-0">
                           <span className="font-kr text-[11px] font-semibold text-accent-ink shrink-0">
@@ -1036,7 +1177,7 @@ export default function LobbyScreen({
                         )}
                       </button>
                       {isOpen && (
-                        <div className="px-5 pb-4 pt-0.5 font-kr text-xs text-ink-muted leading-relaxed border-t border-border/50 bg-surface-muted/35">
+                        <div className="px-4 sm:px-5 pb-4 pt-0.5 font-kr text-xs text-ink-muted leading-relaxed border-t border-border/50 bg-surface-muted/35">
                           <p className="pt-3">{item.answer}</p>
                         </div>
                       )}
@@ -1064,18 +1205,18 @@ export default function LobbyScreen({
               <button
                 type="button"
                 onClick={() => onGoSetup()}
-                className="pg-btn-primary px-4 py-2 text-xs font-kr shrink-0 self-start sm:self-auto"
+                className="pg-btn-primary px-4 py-2.5 sm:py-2 text-xs font-kr shrink-0 self-start sm:self-auto min-h-[40px] sm:min-h-0"
               >
                 학교 고르고 면접 시작
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
             </div>
 
-            <div className="inline-flex items-center gap-1 p-1 bg-surface-muted rounded-lg">
+            <div className="flex sm:inline-flex items-center gap-1 p-1 bg-surface-muted rounded-lg w-full sm:w-auto overflow-x-auto scrollbar-none">
               <button
                 type="button"
                 onClick={() => setTypeFilter("all")}
-                className={`px-3 py-1.5 text-xs font-kr font-medium rounded-md transition-colors ${
+                className={`flex-1 sm:flex-initial px-3 py-2 sm:py-1.5 text-xs font-kr font-medium rounded-md transition-colors whitespace-nowrap shrink-0 min-h-[38px] sm:min-h-0 ${
                   typeFilter === "all"
                     ? "bg-surface text-ink shadow-sm font-semibold"
                     : "text-ink-subtle hover:text-ink"
@@ -1086,7 +1227,7 @@ export default function LobbyScreen({
               <button
                 type="button"
                 onClick={() => setTypeFilter("high")}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-kr font-medium rounded-md transition-colors ${
+                className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3 py-2 sm:py-1.5 text-xs font-kr font-medium rounded-md transition-colors whitespace-nowrap shrink-0 min-h-[38px] sm:min-h-0 ${
                   typeFilter === "high"
                     ? "bg-surface text-ink shadow-sm font-semibold"
                     : "text-ink-subtle hover:text-ink"
@@ -1098,7 +1239,7 @@ export default function LobbyScreen({
               <button
                 type="button"
                 onClick={() => setTypeFilter("univ")}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-kr font-medium rounded-md transition-colors ${
+                className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3 py-2 sm:py-1.5 text-xs font-kr font-medium rounded-md transition-colors whitespace-nowrap shrink-0 min-h-[38px] sm:min-h-0 ${
                   typeFilter === "univ"
                     ? "bg-surface text-ink shadow-sm font-semibold"
                     : "text-ink-subtle hover:text-ink"
@@ -1121,7 +1262,7 @@ export default function LobbyScreen({
                   {HIGH_SCHOOL_TYPES.map((item) => (
                     <article
                       key={item.id}
-                      className="rounded-xl border border-border bg-surface p-5 space-y-3 flex flex-col justify-between"
+                      className="rounded-xl border border-border bg-surface p-4 sm:p-5 space-y-3 flex flex-col justify-between"
                     >
                       <div className="space-y-2.5">
                         <div className="pb-2.5 border-b border-border">
@@ -1191,7 +1332,7 @@ export default function LobbyScreen({
                   {UNIVERSITY_TYPES.map((item) => (
                     <article
                       key={item.id}
-                      className="rounded-xl border border-border bg-surface p-5 space-y-3 flex flex-col justify-between"
+                      className="rounded-xl border border-border bg-surface p-4 sm:p-5 space-y-3 flex flex-col justify-between"
                     >
                       <div className="space-y-2.5">
                         <div className="pb-2.5 border-b border-border">
@@ -1287,10 +1428,10 @@ export default function LobbyScreen({
                     value={schoolQuery}
                     onChange={(e) => setSchoolQuery(e.target.value)}
                     placeholder="학교명 또는 줄임말 검색 (예: 전남외고, 외대부고, 가락고, 고대, 충남대)…"
-                    className="pg-input w-full pl-10 pr-4 py-2.5 font-kr text-sm"
+                    className="pg-input w-full pl-10 pr-4 py-2.5 font-kr text-base sm:text-sm min-h-[44px] sm:min-h-0"
                   />
                 </div>
-                <div className="flex items-center gap-1 p-1 bg-surface-muted rounded-lg shrink-0">
+                <div className="flex items-center gap-1 p-1 bg-surface-muted rounded-lg shrink-0 w-full sm:w-auto">
                   {(
                     [
                       { id: "all", label: "전체" },
@@ -1302,7 +1443,7 @@ export default function LobbyScreen({
                       key={tab.id}
                       type="button"
                       onClick={() => setSchoolFilter(tab.id)}
-                      className={`px-3 py-1.5 text-xs font-kr font-medium rounded-md transition-colors whitespace-nowrap ${
+                      className={`flex-1 sm:flex-initial px-3 py-2 sm:py-1.5 text-xs font-kr font-medium rounded-md transition-colors whitespace-nowrap min-h-[38px] sm:min-h-0 ${
                         schoolFilter === tab.id
                           ? "bg-surface text-ink shadow-sm font-semibold"
                           : "text-ink-subtle hover:text-ink"
@@ -1314,7 +1455,7 @@ export default function LobbyScreen({
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-1.5">
+              <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none pb-1 sm:pb-0 sm:flex-wrap">
                 {SCHOOL_REGIONS.map((reg) => {
                   const active = regionFilter === reg.id;
                   return (
@@ -1322,7 +1463,7 @@ export default function LobbyScreen({
                       key={reg.id}
                       type="button"
                       onClick={() => setRegionFilter(reg.id)}
-                      className={`px-2.5 py-1 text-xs font-kr rounded-md border transition-colors ${
+                      className={`px-3 sm:px-2.5 py-1.5 sm:py-1 text-xs font-kr rounded-md border transition-colors whitespace-nowrap shrink-0 min-h-[36px] sm:min-h-0 ${
                         active
                           ? "border-accent bg-accent-soft text-accent-ink font-semibold"
                           : "border-border bg-surface text-ink-muted hover:text-ink"
@@ -1333,7 +1474,7 @@ export default function LobbyScreen({
                   );
                 })}
                 {searchingOnline && (
-                  <span className="inline-flex items-center gap-1.5 text-xs font-kr text-accent-ink ml-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-kr text-accent-ink ml-2 shrink-0">
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
                     전국 교육부 등록 학교 검색 중…
                   </span>
@@ -1390,7 +1531,7 @@ export default function LobbyScreen({
                             )}
                           </div>
 
-                          <div className="flex items-center gap-2 shrink-0">
+                          <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto">
                             <button
                               type="button"
                               onClick={() =>
@@ -1398,7 +1539,7 @@ export default function LobbyScreen({
                                   isOpen ? null : school.canonical,
                                 )
                               }
-                              className="pg-btn px-3 py-1.5 text-xs font-kr"
+                              className="pg-btn flex-1 sm:flex-initial px-3 py-2 sm:py-1.5 text-xs font-kr min-h-[40px] sm:min-h-0"
                             >
                               특징 {isOpen ? "접기" : "자세히"}
                               {isOpen ? (
@@ -1410,7 +1551,7 @@ export default function LobbyScreen({
                             <button
                               type="button"
                               onClick={() => onGoSetup(school)}
-                              className="pg-btn-primary px-3 py-1.5 text-xs font-kr"
+                              className="pg-btn-primary flex-1 sm:flex-initial px-3 py-2 sm:py-1.5 text-xs font-kr min-h-[40px] sm:min-h-0"
                             >
                               면접 시작
                               <ArrowRight className="w-3.5 h-3.5" />
@@ -1491,7 +1632,7 @@ export default function LobbyScreen({
                       type="button"
                       disabled={searchingOnline}
                       onClick={() => setSchoolPage((p) => p + 1)}
-                      className="pg-btn px-4 py-2 text-xs font-kr"
+                      className="pg-btn px-4 py-2 text-xs font-kr min-h-[42px] sm:min-h-0"
                     >
                       {searchingOnline ? (
                         <>
@@ -1521,6 +1662,8 @@ export default function LobbyScreen({
         {section === "growth" && (
           <GrowthChartView
             entries={historyEntries}
+            hasPremium={hasPremium}
+            onRequirePremium={() => onOpenPaymentModal?.("premium")}
             onStartInterview={() => onGoSetup()}
             onOpenHistory={() => setSection("history")}
           />
@@ -1542,7 +1685,7 @@ export default function LobbyScreen({
               {EVALUATION_CRITERIA.map((item) => (
                 <div
                   key={item.index}
-                  className="p-6 grid grid-cols-1 md:grid-cols-12 gap-4 items-start"
+                  className="p-4 sm:p-6 grid grid-cols-1 md:grid-cols-12 gap-4 items-start"
                 >
                   <div className="md:col-span-5 space-y-1.5">
                     <span className="font-mono-num text-xs font-semibold text-accent-ink">
@@ -1575,7 +1718,7 @@ export default function LobbyScreen({
               <button
                 type="button"
                 onClick={() => onGoSetup()}
-                className="pg-btn-primary px-5 py-2.5 text-xs shrink-0"
+                className="pg-btn-primary w-full sm:w-auto px-5 py-2.5 text-xs shrink-0 min-h-[44px] sm:min-h-0"
               >
                 면접 시작하기
                 <ArrowRight className="w-3.5 h-3.5" />
@@ -1587,7 +1730,7 @@ export default function LobbyScreen({
 
       {/* Editorial Footer with Inquiry Contact */}
       <footer className="border-t border-border bg-surface/60 mt-8">
-        <div className="max-w-6xl mx-auto px-6 py-8 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-8 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="space-y-1">
             <PassgateLogo size={20} />
             <p className="font-kr text-xs text-ink-subtle">
@@ -1620,7 +1763,7 @@ export default function LobbyScreen({
                   /* ignore */
                 }
               }}
-              className="pg-btn px-3 py-1.5 text-xs font-kr shrink-0"
+              className="pg-btn px-3 py-1.5 text-xs font-kr shrink-0 min-h-[40px] sm:min-h-0"
             >
               {copiedEmail ? (
                 <>

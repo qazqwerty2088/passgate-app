@@ -4,6 +4,7 @@ import type {
   FeedbackSummary,
   InterviewLevel,
   InterviewQuestion,
+  InterviewTone,
   InterviewerId,
   PreselectedSchool,
   PreviousTurnContext,
@@ -119,14 +120,25 @@ async function withRetry<T>(fn: () => Promise<T>, maxAttempts = 2): Promise<T> {
   throw mapGeminiError(lastErr);
 }
 
-function buildInterviewerSystemInstruction(
+export function buildInterviewerSystemInstruction(
   interviewerId: InterviewerId = "warm_mentor",
+  interviewTone: InterviewTone = "formal",
 ): string {
+  const toneGuide =
+    interviewTone === "conversational"
+      ? `면접 어조(Conversational · 대화형 어조):
+- 실제 교수나 선배 멘토와 마주 앉아 대화하듯 부드럽고 자연스러운 해요체('~인가요?', '~했나요?', '~말씀해 주실래요?')를 사용한다.
+- 딱딱한 심문식 종결어미('~습니까?', '~바랍니다')는 피하고, 지원자의 앞선 답변이나 맥락을 자연스럽게 받아 연결하며 편안한 호흡으로 핵심을 묻는다.`
+      : `면접 어조(Formal · 격식 있는 공식 면접 어조):
+- 공식 입학 면접 평가장에 걸맞은 정중하고 격식 있는 합쇼체('~습니까?', '~입니까?', '~말씀해 주십시오')를 일관되게 유지한다.
+- 불필요한 사담이나 가벼운 추임새 없이 단정하고 구조화된 공적 질문 어조로 평가의 엄정함을 지킨다.`;
+
   const baseRules = `말투 및 질문 설계 핵심 원칙:
 - 질문은 절대 길거나 설명적이지 않게 작성한다. 실제 면접관처럼 1~2문장(35~85자 내외)으로 군더더기 없이 핵심만 툭 던지듯 묻는다.
 - 서론, 친절한 부연 설명, 자기소개서 문장 길게 따라 읽기, "느낀 점이 무엇인가요?" 같은 단편적 질문은 금지한다.
 - 지원자가 뻔한 모범 답안을 말하거나 활동 내용만 나열하면, 즉시 허점을 파고드는 짧은 꼬리 질문을 던진다.
-- 한국어 구어체로만 질문한다.`;
+- 한국어 구어체로만 질문한다.
+${toneGuide}`;
 
   if (interviewerId === "warm_mentor") {
     return `너는 학생의 사고 과정과 진정성을 확인하는 실제 입학 면접관이다.
@@ -931,6 +943,7 @@ export async function serverGenerateQuestions(
   targetSchool?: string,
   schoolBriefing?: SchoolBriefing | null,
   academicRecords?: AcademicRecords | null,
+  interviewTone: InterviewTone = "formal",
 ): Promise<InterviewQuestion[]> {
   const ai = requireAI();
   const stage = level === "high" ? "고등학교 입학" : "대학교 입학";
@@ -1000,21 +1013,27 @@ export async function serverGenerateQuestions(
 - **학업 역량**: 제출된 교과 성취도와 세부능력 및 특기사항 속 지적 깊이
 - **탐구 과정의 논리성과 깊이**: 왜 그 변수·방법을 택했고 결과를 어떻게 검증했는지 날카롭게 검증`;
 
+  const toneNote =
+    interviewTone === "conversational"
+      ? "대화형(Conversational) — 부드럽고 자연스러운 해요체('~인가요?', '~했나요?')로 실제 대화를 이어가듯 질문하라."
+      : "격식체(Formal) — 정중하고 엄격한 합쇼체('~습니까?', '~해 주십시오')로 공식 면접장 어조를 유지하라.";
+
   const prompt = `아래 지원 서류(학업성취도·학교생활기록부·자기소개서 및 이전 답변 기록)를 바탕으로 실제 ${stage} 면접 질문 ${count}개를 설계하라.
 
 [면접관 성향]: ${personaGuide}
+[면접 어조]: ${toneNote}
 
 ${stageFocusGuide}
 
 [질문 길이 및 스타일 절대 규칙]:
 1. **반드시 1~2문장(35~85자 내외)**으로 짧고 간결하게 작성하라. 길고 설명적인 문장이나 배경 낭독은 절대 금지한다.
-2. 실제 면접관처럼 핵심만 툭 던지듯 질문하라. (예: "물리 세특에서 그 실험 방식을 택한 이유가 뭡니까?", "팀원과 의견이 부딪혔을 때 본인이 양보한 기준이 뭡니까?")
+2. 실제 면접관처럼 핵심만 툭 던지듯 질문하라. (${interviewTone === "conversational" ? '예: "물리 세특에서 그 실험 방식을 고른 이유가 뭐였나요?", "팀원과 의견이 부딪혔을 때 어떤 기준으로 조율하셨나요?"' : '예: "물리 세특에서 그 실험 방식을 택한 이유가 뭡니까?", "팀원과 의견이 부딪혔을 때 본인이 양보한 기준이 뭡니까?"'})
 3. "간략히 자기소개 해보세요", "무슨 활동을 했나요?", "느낀 점이 무엇인가요?" 같은 뻔한 질문은 금지한다.
 4. 순서: warmup(지원 동기·핵심 경험 확인) → core(학업·탐구·생기부/성취도·학교 연계 검증) → pressure(한계·반론 직면).
 5. 오탈자/비정상 문자열을 그대로 인용하지 말고 올바른 한국어로만 작성하라.
 6. **[선택 기법 — 과하지 않게 낮은 비중으로만 반영]**:
    - 서류나 답변에서 이유·방법이 생략된 문장("무언가를 했다"만 적혀 있고 배경이 빈 문장)이 보이면, **전체 문항 중 최대 1문항 정도만** 그 부분을 짚어 "왜 그렇게 했는지" 또는 "구체적으로 어떻게 처리했는지"를 짧게 묻는다.
-   - 인성·공동체 태도를 확인할 때는 **전체 문항 중 최대 1문항 정도만** 짧은 상황 예시(예: "조별 과제에서 팀원 한 명이 끝내 역할을 미룬다면, 본인이라면 어떻게 행동하겠습니까?")를 던져 판단 기준을 본다. 너무 많은 문항이 이 두 패턴으로 채워지지 않게 조절하라.${documentGuidance}${schoolPromptNote}${gibberishResumeWarning}${excludeBlock}${previousAnswersBlock}${schoolBlock}
+   - 인성·공동체 태도를 확인할 때는 **전체 문항 중 최대 1문항 정도만** 짧은 상황 예시(예: "${interviewTone === "conversational" ? "조별 과제에서 팀원 한 명이 끝내 역할을 미룬다면, 어떻게 대처하실 건가요?" : "조별 과제에서 팀원 한 명이 끝내 역할을 미룬다면, 본인이라면 어떻게 행동하겠습니까?"}")를 던져 판단 기준을 본다. 너무 많은 문항이 이 두 패턴으로 채워지지 않게 조절하라.${documentGuidance}${schoolPromptNote}${gibberishResumeWarning}${excludeBlock}${previousAnswersBlock}${schoolBlock}
 
 지원자 제출 서류:
 """
@@ -1026,7 +1045,10 @@ ${combinedDocument.slice(0, 14000)}
       model: "gemini-4-hydrogen",
       contents: prompt,
       config: {
-        systemInstruction: buildInterviewerSystemInstruction(interviewerId),
+        systemInstruction: buildInterviewerSystemInstruction(
+          interviewerId,
+          interviewTone,
+        ),
         responseMimeType: "application/json",
         thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
         responseSchema: {
@@ -1083,6 +1105,7 @@ export async function serverInterruptCheck(args: {
   partialAnswer: string;
   resume: string;
   interviewerId?: InterviewerId;
+  interviewTone?: InterviewTone;
   targetSchool?: string;
   schoolBriefing?: SchoolBriefing | null;
   academicRecords?: AcademicRecords | null;
@@ -1091,13 +1114,19 @@ export async function serverInterruptCheck(args: {
   cutLine: string;
   followUpQuestion: string;
 }> {
+  const interviewTone: InterviewTone = args.interviewTone ?? "formal";
   const partialQuality = analyzeTextQuality(args.partialAnswer);
   if (args.partialAnswer.trim().length >= 8 && partialQuality.isGibberish) {
     return {
       shouldInterrupt: true,
-      cutLine: "잠깐만요. 지금 말씀이 정상적인 문장으로 들리지 않습니다.",
+      cutLine:
+        interviewTone === "conversational"
+          ? "잠깐만요, 지금 말씀이 문장으로 잘 안 들려요."
+          : "잠깐만요. 지금 말씀이 정상적인 문장으로 들리지 않습니다.",
       followUpQuestion:
-        "의미를 알 수 없는 글자나 발음이 섞였습니다. 정확한 한국어 문장으로 핵심만 다시 말씀해 주세요.",
+        interviewTone === "conversational"
+          ? "의미를 알기 어려운 표현이 섞였는데, 한국어 문장으로 핵심만 다시 말해 줄 수 있나요?"
+          : "의미를 알 수 없는 글자나 발음이 섞였습니다. 정확한 한국어 문장으로 핵심만 다시 말씀해 주세요.",
     };
   }
 
@@ -1122,6 +1151,7 @@ export async function serverInterruptCheck(args: {
 
   const prompt = `학생이 ${stage} 면접 질문에 실시간으로 답변하는 중이다.
 평가 초점: ${stageFocus}.
+면접 어조: ${interviewTone === "conversational" ? "대화형(부드러운 해요체)" : "격식체(정중한 합쇼체)"}.
 면접관으로서 **지금 말을 끊고(인터럽트) 허점을 파고들어야 할 결정적 순간**인지 판단하라.
 
 주의:
@@ -1145,7 +1175,10 @@ ${recordsBlock ? `[학업 성취도 및 학교생활기록부]:\n${recordsBlock.
       model: "gemini-4-hydrogen",
       contents: prompt,
       config: {
-        systemInstruction: buildInterviewerSystemInstruction(interviewerId),
+        systemInstruction: buildInterviewerSystemInstruction(
+          interviewerId,
+          interviewTone,
+        ),
         responseMimeType: "application/json",
         thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
         responseSchema: {
@@ -1198,17 +1231,22 @@ export async function serverFollowUp(args: {
   answer: string;
   resume: string;
   interviewerId?: InterviewerId;
+  interviewTone?: InterviewTone;
   previousTurns?: PreviousTurnContext[];
   targetSchool?: string;
   schoolBriefing?: SchoolBriefing | null;
   academicRecords?: AcademicRecords | null;
 }): Promise<{ shouldFollowUp: boolean; reason: string; text: string }> {
+  const interviewTone: InterviewTone = args.interviewTone ?? "formal";
   const answerQuality = analyzeTextQuality(args.answer);
   if (answerQuality.isGibberish) {
     return {
       shouldFollowUp: true,
       reason: "gibberish",
-      text: "지금 답변은 문장이 성립하지 않습니다. 핵심 결론만 다시 말씀해 보시겠습니까?",
+      text:
+        interviewTone === "conversational"
+          ? "지금 답변은 문장이 잘 안 잡히는데, 핵심 결론만 다시 말해 줄 수 있나요?"
+          : "지금 답변은 문장이 성립하지 않습니다. 핵심 결론만 다시 말씀해 보시겠습니까?",
     };
   }
 
@@ -1239,6 +1277,7 @@ export async function serverFollowUp(args: {
 
   const prompt = `학생이 ${stage} 면접 질문에 답변을 마쳤다.
 평가 초점: ${stageFocus}.
+면접 어조: ${interviewTone === "conversational" ? "대화형(부드러운 해요체)" : "격식체(정중한 합쇼체)"}.
 
 절대 규칙:
 - 꼬리 질문은 **무조건 1~2문장(30~80자 내외)**으로 길지 않고 직설적이게, 실제 면접관이 허점을 콕 집어 툭 던지듯 작성하라.
@@ -1259,7 +1298,10 @@ ${recordsBlock ? `[학업 성취도 및 학교생활기록부]:\n${recordsBlock.
       model: "gemini-4-hydrogen",
       contents: prompt,
       config: {
-        systemInstruction: buildInterviewerSystemInstruction(interviewerId),
+        systemInstruction: buildInterviewerSystemInstruction(
+          interviewerId,
+          interviewTone,
+        ),
         responseMimeType: "application/json",
         thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
         responseSchema: {

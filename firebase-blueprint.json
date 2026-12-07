@@ -25,6 +25,10 @@
           "type": "integer",
           "description": "Unix epoch timestamp in milliseconds when the 7-day pass expires. Only settable by admin approval."
         },
+        "hasPremium": {
+          "type": "boolean",
+          "description": "Whether the user unlocked 200 KRW premium features via admin approval."
+        },
         "dailyPassCount": {
           "type": "integer",
           "description": "Number of interviews used today while on a 7-day pass."
@@ -92,11 +96,11 @@
         "planType": {
           "type": "string",
           "description": "Selected plan type.",
-          "enum": ["credit_pack", "seven_day_pass"]
+          "enum": ["credit_pack", "seven_day_pass", "premium"]
         },
         "amount": {
           "type": "integer",
-          "description": "Expected deposit amount in KRW (825 or 2500)."
+          "description": "Expected deposit amount in KRW (825, 2500, or 200)."
         },
         "depositorName": {
           "type": "string",
